@@ -9,8 +9,8 @@ import type { ThumbnailFeed } from '@/lib/playback/thumbnails';
  */
 const TILES = 9;
 const SLIDE_MS = 150;
-/** Wait past key-repeat bursts before bursting uncached strip tiles. */
-const SETTLE_MS = 180;
+/** Wait past rapid remote taps before bursting uncached strip tiles. */
+const SETTLE_MS = 450;
 
 /** A remote's scrub: pictures a step apart, the one Select plays from in the middle. */
 export function ScrubStrip({
