@@ -1057,7 +1057,7 @@ export function FollowHero({
         className={cn(
           'relative z-[1] -mt-[var(--top-bar,0px)] flex h-dvh flex-col',
           corner
-            ? '[--hero-h:calc(45dvh+var(--top-bar,0px)*0.3)]'
+            ? '[--hero-h:calc(36dvh+var(--top-bar,0px)*0.3)]'
             : '[--hero-h:calc(55dvh+var(--top-bar,0px)*0.3)]'
         )}
       >
@@ -1070,8 +1070,8 @@ export function FollowHero({
           <div
             data-ui="hero-content"
             className={cn(
-              'max-w-3xl space-y-4 pb-4 pe-10',
-              corner && 'lg:max-w-[40vw]'
+              'max-w-3xl pe-10',
+              corner ? 'space-y-2 pb-2 lg:max-w-[40vw]' : 'space-y-4 pb-4'
             )}
           >
             {item ? (
@@ -1089,7 +1089,12 @@ export function FollowHero({
           // What a card may take of the rows' height, past the room above a
           // revealed row and its header. It clips sideways too, so it pads
           // room for a card's focus ring.
-          className="-ms-1.5 min-h-0 flex-1 overflow-y-auto ps-1.5 [--row-card-h:calc(100dvh-var(--hero-h)-4.25rem)] [mask-image:linear-gradient(to_bottom,transparent,black_2rem)]"
+          className={cn(
+            '-ms-1.5 min-h-0 flex-1 overflow-y-auto ps-1.5',
+            corner
+              ? '[--row-card-h:calc(100dvh-var(--hero-h)-9rem)] [mask-image:linear-gradient(to_bottom,transparent,black_1.25rem)]'
+              : '[--row-card-h:calc(100dvh-var(--hero-h)-4.25rem)] [mask-image:linear-gradient(to_bottom,transparent,black_2rem)]'
+          )}
         >
           <ScrollRoot.Provider value={scroller}>
             <GlideLayers>{children}</GlideLayers>

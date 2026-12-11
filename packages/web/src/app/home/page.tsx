@@ -200,7 +200,10 @@ export function HomePage() {
       >
         <div
           data-ui="home-rows"
-          className="space-y-10 px-4 pb-16 pt-8 lg:ps-0 lg:pe-10"
+          className={cn(
+            'px-4 pb-16 lg:ps-0 lg:pe-10',
+            heroMode === 'corner' ? 'space-y-4 pt-5' : 'space-y-10 pt-8'
+          )}
         >
           {rows}
         </div>
