@@ -65,6 +65,8 @@ export type ShellMessage =
   | {
       type: 'player-thumbnail';
       url: string;
+      kind?: 'seek' | 'row' | 'kept' | 'cache';
+      requestMs?: number;
       positionMs?: number;
       src: string | null;
     }

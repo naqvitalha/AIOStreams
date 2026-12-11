@@ -416,23 +416,59 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
           }),
     thumbnails: external
       ? undefined
-      : ({ url, headers }, onThumbnail) => ({
-          want: (positionMs, showingMs) =>
-            shell.send({
-              type: 'player-thumbnail',
-              url,
-              headers,
-              positionMs,
-              showingMs,
+      : ({ url, headers }, onThumbnail) => {
+          const android = appBridge()?.platform === 'android';
+          return {
+            want: (positionMs, showingMs) =>
+              shell.send({
+                type: 'player-thumbnail',
+                url,
+                headers,
+                positionMs,
+                showingMs,
+              }),
+            ...(android && {
+              wantRow: (positionsMs: number[], fetch: boolean) =>
+                shell.send({
+                  type: 'player-thumbnail',
+                  url,
+                  headers,
+                  positionsMs,
+                  fetch,
+                }),
+              keep: (positionsMs: number[]) =>
+                shell.send({
+                  type: 'player-thumbnail',
+                  url,
+                  headers,
+                  action: 'keep',
+                  positionsMs,
+                }),
             }),
-          prepare: () => shell.send({ type: 'player-thumbnail', url, headers }),
-          stop: shell.subscribe((m) => {
-            if (m.type !== 'player-thumbnail' || m.url !== url) return;
-            onThumbnail(
-              m.src ? { positionMs: m.positionMs ?? 0, src: m.src } : null
-            );
-          }),
-        }),
+            prepare: (playheadMs?: number) =>
+              shell.send({
+                type: 'player-thumbnail',
+                url,
+                headers,
+                ...(playheadMs !== undefined && { playheadMs }),
+              }),
+            stop: shell.subscribe((m) => {
+              if (m.type !== 'player-thumbnail' || m.url !== url) return;
+              onThumbnail(
+                m.src
+                  ? {
+                      positionMs: m.positionMs ?? 0,
+                      src: m.src,
+                      ...(m.requestMs !== undefined && {
+                        requestMs: m.requestMs,
+                      }),
+                      ...(m.kind !== undefined && { kind: m.kind }),
+                    }
+                  : null
+              );
+            }),
+          };
+        },
     subtitleFiles: {
       types: SUBTITLE_TYPES,
       add: async (picked) => {

@@ -540,9 +540,12 @@ export function usePlayer(
 
   React.useEffect(() => {
     if (!thumbnails || !state.started) return;
-    const timer = setTimeout(() => thumbnails.prepare(), THUMBNAIL_INDEX_MS);
+    const timer = setTimeout(
+      () => thumbnails.prepare(playhead.positionMs),
+      THUMBNAIL_INDEX_MS
+    );
     return () => clearTimeout(timer);
-  }, [thumbnails, state.started]);
+  }, [thumbnails, state.started, playhead]);
 
   const timing = useSubtitleTiming({
     engine,

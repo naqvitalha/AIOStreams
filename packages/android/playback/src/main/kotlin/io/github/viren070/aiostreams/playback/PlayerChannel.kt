@@ -39,6 +39,8 @@ class PlayerChannel(
     private val leftRequested: (request: VideoRequest, outcome: VideoOutcome, closed: Boolean) -> Unit = { _, _, _ -> },
     /** Where subtitle files the page adds are written. */
     private val subtitles: File,
+    /** Where seek-bar thumbnails are cached on disk. */
+    private val thumbnailCache: File,
     /** Where the font file a style names is kept. */
     private val fontFile: (String) -> File,
     /** Picks the engine for the file about to load. */
@@ -74,13 +76,7 @@ class PlayerChannel(
 
     /** The file seek-bar thumbnails come from and its handle, used only on [thumbnailer]. */
     private var thumbnails: Pair<String, Long>? = null
-    private var thumbnailFiles = 0
     private val thumbnailer = Executors.newSingleThreadExecutor { Thread(it, "thumbnails") }
-
-    private val thumbnailImages = object : LinkedHashMap<String, ByteArray>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>) =
-            size > KEPT_THUMBNAILS
-    }
 
     /** The file playing, which a new engine loads again. */
     private var loaded: LoadRequest? = null
@@ -257,7 +253,14 @@ class PlayerChannel(
         main.post {
             when (name) {
                 // Reports about the last file come before its end and this start.
-                "start" -> state = state.copy(positionMs = null, durationMs = null)
+                "start" -> {
+                    state = state.copy(positionMs = null, durationMs = null, buffering = false)
+                    thumbnailer.execute { thumbnails?.second?.let { Thumbnails.setBuffering(it, false) } }
+                }
+                "restart" -> {
+                    state = state.copy(buffering = false)
+                    thumbnailer.execute { thumbnails?.second?.let { Thumbnails.setBuffering(it, false) } }
+                }
                 "loaded" -> addRequestedSubtitles()
             }
             session.onEvent(name)
@@ -314,6 +317,9 @@ class PlayerChannel(
     private fun receive(update: PlayerState) {
         state = state.then(update)
         session.onState(update)
+        update.buffering?.let { buffering ->
+            thumbnailer.execute { thumbnails?.second?.let { Thumbnails.setBuffering(it, buffering) } }
+        }
         val rest = update.copy(positionMs = null, buffered = null)
         if (rest != PlayerState()) send(PlayerProtocol.state(rest))
         if (update.positionMs == null && update.buffered == null) return
@@ -367,31 +373,40 @@ class PlayerChannel(
 
     private fun thumbnail(message: JsonObject) {
         val url = message.text("url").orEmpty()
+        val action = message.text("action")
+        val positions = (message["positionsMs"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.doubleOrNull?.toLong() }
+            ?.toLongArray()
+        val fetch = (message["fetch"] as? JsonPrimitive)?.booleanOrNull ?: true
         val position = message.number("positionMs")?.toLong()
         val showing = message.number("showingMs")?.toLong() ?: -1
+        val playhead = message.number("playheadMs")?.toLong() ?: state.positionMs?.toLong()?.coerceAtLeast(0) ?: 0L
+        val buffering = state.buffering == true
         if (!PlayerProtocol.isWebUrl(url) && !onDevice(url)) {
             return reject(IllegalArgumentException("only http(s) files and downloads have thumbnails"))
         }
         // The thumbnail reader opens paths and addresses, not a provider's content.
-        if (Uri.parse(url).scheme == ContentResolver.SCHEME_CONTENT) return sendThumbnail(url, -1, null, null)
+        if (Uri.parse(url).scheme == ContentResolver.SCHEME_CONTENT) return sendThumbnail(url, -1, -1, -1, null, null)
         val headers = (message["headers"] as? JsonObject).orEmpty()
             .flatMap { (name, value) -> listOf(name, (value as? JsonPrimitive)?.contentOrNull.orEmpty()) }
             .toTypedArray()
         thumbnailer.execute {
             val handle = thumbnails?.takeIf { it.first == url }?.second ?: runCatching {
                 closeThumbnails()
-                val file = ++thumbnailFiles
-                Thumbnails.open(url, headers, trustedRoots()) { at, jpeg, error ->
-                    val src = jpeg?.let {
-                        "/thumbnail/$file-$at.jpg".also { path ->
-                            synchronized(thumbnailImages) { thumbnailImages[path] = it }
-                        }
-                    }
-                    main.post { sendThumbnail(url, at, src, error) }
+                thumbnailCache.mkdirs()
+                Thumbnails.open(url, headers, trustedRoots(), thumbnailCache.path, buffering) { kind, req, at, src, error ->
+                    main.post { sendThumbnail(url, kind, req, at, src, error) }
                 }
-            }.onFailure { main.post { sendThumbnail(url, -1, null, it.toString()) } }
+            }.onFailure { main.post { sendThumbnail(url, -1, -1, -1, null, it.toString()) } }
                 .getOrNull()?.also { thumbnails = url to it }
-            handle?.let { if (position == null) Thumbnails.prepare(it) else Thumbnails.want(it, position, showing) }
+            handle?.let {
+                when {
+                    action == "keep" && positions != null -> Thumbnails.keep(it, positions)
+                    positions != null -> Thumbnails.wantRow(it, positions, fetch)
+                    position != null -> Thumbnails.want(it, position, showing)
+                    else -> Thumbnails.prepare(it, playhead)
+                }
+            }
         }
     }
 
@@ -400,18 +415,30 @@ class PlayerChannel(
         thumbnails = null
     }
 
-    private fun sendThumbnail(url: String, positionMs: Long, src: String?, error: String?) {
+    private fun sendThumbnail(url: String, kind: Int, requestMs: Long, positionMs: Long, src: String?, error: String?) {
         if (error != null) AppLog.i(TAG, "no thumbnails: $error")
+        val kindName = when (kind) {
+            Thumbnails.KIND_SEEK -> "seek"
+            Thumbnails.KIND_ROW -> "row"
+            Thumbnails.KIND_KEPT -> "kept"
+            Thumbnails.KIND_CACHE -> "cache"
+            else -> null
+        }
         send(buildJsonObject {
             put("type", "player-thumbnail")
             put("url", url)
+            if (kindName != null) put("kind", kindName)
+            if (requestMs >= 0) put("requestMs", requestMs)
             if (src != null) put("positionMs", positionMs)
             put("src", src)
         })
     }
 
-    /** The JPEG at a thumbnail path the page was sent, from the web view's loader threads. */
-    fun thumbnail(path: String): ByteArray? = synchronized(thumbnailImages) { thumbnailImages[path] }
+    /** The cached JPEG file at a thumbnail path the page was sent, called off the main thread. */
+    fun thumbnail(path: String): File? {
+        val match = THUMBNAIL_PATH.matchEntire(path) ?: return null
+        return File(File(thumbnailCache, match.groupValues[1]), "${match.groupValues[2]}.jpg").takeIf { it.isFile }
+    }
 
     /** The page never names a path for the engine to open, so the file is written here first. */
     private fun addSubtitle(message: JsonObject) {
@@ -438,7 +465,7 @@ class PlayerChannel(
         const val TAG = "player"
         const val THROTTLE_MS = 250L
         const val MAX_SUBTITLE_BYTES = 10 shl 20
-        const val KEPT_THUMBNAILS = 256
+        val THUMBNAIL_PATH = Regex("^/thumbnail/([0-9a-f]{16})/([0-9]+)\\.jpg$")
         val SUBTITLE_TYPES = setOf("srt", "vtt", "ass", "ssa", "sub", "sup")
         val PICTURE_CODECS = setOf("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle")
 

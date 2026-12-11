@@ -174,6 +174,7 @@ class MainActivity : ComponentActivity() {
             requested = requests::get,
             leftRequested = ::leftRequested,
             subtitles = File(cacheDir, "subtitles"),
+            thumbnailCache = File(cacheDir, "thumbnails"),
             fontFile = { MpvEngine.subtitleFont(this, it) },
             beforeLoad = { playback.beforeLoad(player) },
             fallBack = { playback.fallBack(player) },

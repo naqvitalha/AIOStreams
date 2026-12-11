@@ -131,6 +131,10 @@ export interface EngineStats {
 export interface Thumbnail {
   positionMs: number;
   src: string;
+  /** The integer position asked for, when routed in parallel. */
+  requestMs?: number;
+  /** Which consumer this thumbnail answers. */
+  kind?: 'seek' | 'row' | 'kept' | 'cache';
 }
 
 /** Where the video shows in the mini player, in the page's pixels. */
@@ -199,7 +203,11 @@ export interface PlayerEngine {
   ): {
     /** `showingMs` is the keyframe of the picture on screen, which isn't sent again. */
     want(ms: number, showingMs?: number): void;
-    prepare(): void;
+    /** Asks for a batch of strip positions center-out; `fetch=false` checks disk cache only. */
+    wantRow?(positionsMs: number[], fetch: boolean): void;
+    /** Asks for chapter thumbnails in parallel. */
+    keep?(positionsMs: number[]): void;
+    prepare(playheadMs?: number): void;
     stop(): void;
   };
   subtitleFiles?: { types: readonly string[]; add(file: File): Promise<void> };

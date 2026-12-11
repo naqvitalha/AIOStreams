@@ -60,6 +60,7 @@ import { usePlayerKeys } from './keys';
 import { ScreenLock } from './lock';
 import { PauseScreen } from './pause-screen';
 import { fitLabel, OptionButtons, type Quality } from './options';
+import { snapGridTarget } from '@/lib/playback/thumbnails';
 import { ScrubStrip } from './scrub-strip';
 import { SeekBar } from './seek-bar';
 import { skipLabel, type Segment, type SegmentSkip } from './segments';
@@ -250,16 +251,20 @@ export function PlayerControls({
       return false;
     }
     if (!last && !state.paused) togglePlay();
-    const fromMs =
+    const fromMs = Math.round(
       last?.fromMs ??
-      (state.paused ? playhead.positionMs : skippedFrom.current);
-    const to = Math.max(
-      0,
-      (last?.toMs ?? seekingTo ?? playhead.positionMs) + deltaMs * steps
+        (state.paused ? playhead.positionMs : skippedFrom.current)
+    );
+    const toMs = snapGridTarget(
+      last?.toMs ?? null,
+      seekingTo ?? playhead.positionMs,
+      deltaMs,
+      steps,
+      state.durationMs
     );
     scrubbing.current = {
       fromMs,
-      toMs: state.durationMs ? Math.min(state.durationMs, to) : to,
+      toMs,
       resume: last ? last.resume : !state.paused,
     };
     setScrub(scrubbing.current);

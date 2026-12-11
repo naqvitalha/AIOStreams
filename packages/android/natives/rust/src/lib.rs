@@ -5,6 +5,7 @@ pub mod http;
 #[cfg(target_os = "android")]
 mod logcat;
 mod subtitles;
+mod thumb_store;
 mod thumbnails;
 mod upscaling;
 

@@ -7,7 +7,7 @@ export interface ThumbnailFeed {
   want(ms: number | null): void;
   current(): Thumbnail | null;
   /** Asks for a picture at each of `positions`, nearest `focusMs` first, or with null, for none. */
-  wantRow(positions: number[] | null, focusMs?: number): void;
+  wantRow(positions: number[] | null, focusMs?: number, fetch?: boolean): void;
   /** The row's pictures by position, or null when the file has none. */
   row(): ReadonlyMap<number, Thumbnail> | null;
   /** As `wantRow`, but only while nothing else asks, and kept until the feed stops. */
@@ -21,7 +21,7 @@ export interface ThumbnailFeed {
 const ASK_MS = 80;
 /** How long a row waits on a picture before moving on without it. */
 const ROW_WAIT_MS = 5000;
-/** Pictures a row keeps for positions it no longer shows, for going back. */
+/** Pictures a serial row keeps for positions it no longer shows, for going back. */
 const ROW_KEPT = 16;
 /** How long an ask may still be answered, after the app drops it for a newer one. */
 const ANSWERABLE_MS = 15_000;
@@ -40,9 +40,33 @@ interface Ask {
 export const nearestFirst = (positions: number[], focusMs: number) =>
   [...positions].sort((a, b) => Math.abs(a - focusMs) - Math.abs(b - focusMs));
 
+/** Snaps a Fire TV remote scrub step onto clean `stepMs` grid marks and clamps cleanly before EOF. */
+export function snapGridTarget(
+  lastToMs: number | null,
+  baseMs: number,
+  deltaMs: number,
+  steps: number,
+  durationMs: number
+): number {
+  const stepMs = Math.abs(deltaMs);
+  if (!stepMs) {
+    const raw = (lastToMs ?? baseMs) + deltaMs * steps;
+    return Math.max(0, durationMs ? Math.min(durationMs, raw) : raw);
+  }
+  const anchor =
+    deltaMs > 0
+      ? Math.floor(baseMs / stepMs) * stepMs
+      : Math.ceil(baseMs / stepMs) * stepMs;
+  const maxGrid = durationMs
+    ? Math.floor(durationMs / stepMs) * stepMs
+    : Infinity;
+  const next = (lastToMs ?? anchor) + deltaMs * steps;
+  return Math.min(maxGrid, Math.max(0, next));
+}
+
 export function thumbnailFeed(
   open: Open
-): ThumbnailFeed & { prepare(): void; stop(): void } {
+): ThumbnailFeed & { prepare(playheadMs?: number): void; stop(): void } {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((listener) => listener());
   let current: Thumbnail | null = null;
@@ -52,11 +76,10 @@ export function thumbnailFeed(
   let asked = -Infinity;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /*
-   * Answers name their keyframe, not the position asked. The smallest open ask
+   * Legacy serial engines name their keyframe, not the position asked. The smallest open ask
    * at or after it always has that keyframe, whichever ask it answers.
    */
   const asks = new Map<number, Ask>();
-  // Rows ask one position at a time, since the app answers only the newest.
   let rowWanted: number[] = [];
   let row = new Map<number, Thumbnail>();
   const rowSkipped = new Set<number>();
@@ -64,6 +87,12 @@ export function thumbnailFeed(
   let kept = new Map<number, Thumbnail>();
   const keptDone = new Set<number>();
   const keptSkipped = new Set<number>();
+  /** Maps rounded wire ms back to original (possibly fractional) chapter startMs keys. */
+  const keptKeys = new Map<number, number[]>();
+  /** Monotonic counter for seek requests so continuous drag accepts the latest in-flight reply while dropping older out-of-order ones. */
+  let seekSeq = 0;
+  let shownSeekSeq = 0;
+  const seekOrder = new Map<number, number>();
   const addresses: BlobAddress[] = [];
   let asking: { ms: number; kept: boolean } | null = null;
   let askTimer: ReturnType<typeof setTimeout> | undefined;
@@ -72,6 +101,26 @@ export function thumbnailFeed(
     if (next === current) return;
     current = next;
     notify();
+  };
+  const setRow = (ms: number, thumbnail: Thumbnail) => {
+    if (row.get(ms)?.src === thumbnail.src) return;
+    row = new Map(row).set(ms, thumbnail);
+    notify();
+  };
+  const setKept = (wireMs: number, thumbnail: Thumbnail) => {
+    const keys = keptKeys.get(wireMs) ?? [wireMs];
+    let changed = false;
+    const next = new Map(kept);
+    for (const k of keys) {
+      if (next.get(k)?.src !== thumbnail.src) {
+        next.set(k, thumbnail);
+        changed = true;
+      }
+    }
+    if (changed) {
+      kept = next;
+      notify();
+    }
   };
   const note = (ms: number, by: keyof Omit<Ask, 'at'>) => {
     const now = performance.now();
@@ -89,23 +138,22 @@ export function thumbnailFeed(
       if (p >= keyframeMs && (owner === undefined || p < owner)) owner = p;
       if (last === undefined || p > last) last = p;
     }
-    // Before the first keyframe, positions are answered with it.
     return owner ?? last;
   };
   const drop = () => {
     clearTimeout(askTimer);
     asking = null;
   };
-  // The app's server copy may be gone by the time a list shows it.
+  // Legacy in-memory servers may evict a copy before the chapter list shows it.
   const hold = async (ms: number, thumbnail: Thumbnail) => {
+    if (thumbnail.src.startsWith('/thumbnail/')) return setKept(ms, thumbnail);
     try {
       const res = await fetch(thumbnail.src);
       if (!res.ok) throw new Error(String(res.status));
       const address = await blobAddress(await res.blob());
       if (stopped) return address.revoke();
       addresses.push(address);
-      kept = new Map(kept).set(ms, { ...thumbnail, src: address.src });
-      notify();
+      setKept(ms, { ...thumbnail, src: address.src });
     } catch {
       keptDone.delete(ms);
       keptSkipped.add(ms);
@@ -123,8 +171,11 @@ export function thumbnailFeed(
   };
   const askNext = () => {
     if (asking || none || stopped) return;
-    const forRow = rowWanted.find((p) => !row.has(p) && !rowSkipped.has(p));
-    if (forRow !== undefined) return ask(forRow, false);
+    if (!requests.wantRow) {
+      const forRow = rowWanted.find((p) => !row.has(p) && !rowSkipped.has(p));
+      if (forRow !== undefined) return ask(forRow, false);
+    }
+    if (requests.keep) return;
     // Kept pictures wait, so they never slow down the ones being looked at.
     if (wanted !== null || rowWanted.length) return;
     const toKeep = keptWanted.find(
@@ -140,16 +191,32 @@ export function thumbnailFeed(
       current = null;
       return notify();
     }
+    // Tagged responses from the parallel Android engine route strictly by kind + requestMs.
+    if (thumbnail.kind !== undefined && thumbnail.requestMs !== undefined) {
+      const req = thumbnail.requestMs;
+      if (thumbnail.kind === 'cache' || thumbnail.kind === 'row') {
+        setRow(req, thumbnail);
+      } else if (thumbnail.kind === 'kept') {
+        if (!keptDone.has(req)) {
+          keptDone.add(req);
+          void hold(req, thumbnail);
+        }
+      } else if (thumbnail.kind === 'seek') {
+        const seq = seekOrder.get(req);
+        if (wanted !== null && seq !== undefined && seq >= shownSeekSeq) {
+          shownSeekSeq = seq;
+          show(thumbnail);
+        }
+      }
+      return;
+    }
     const ms = ownerOf(thumbnail.positionMs);
     const owner = ms === undefined ? undefined : asks.get(ms);
     if (ms === undefined || !owner)
       return show(wanted === null ? null : thumbnail);
     asks.delete(ms);
     if (owner.seek) show(wanted === null ? null : thumbnail);
-    if (owner.row && rowWanted.length) {
-      row = new Map(row).set(ms, thumbnail);
-      notify();
-    }
+    if (owner.row && rowWanted.length) setRow(ms, thumbnail);
     if (owner.kept && !keptDone.has(ms)) {
       keptDone.add(ms);
       void hold(ms, thumbnail);
@@ -161,18 +228,18 @@ export function thumbnailFeed(
   });
   return {
     want(ms) {
-      wanted = ms;
-      if (ms === null) {
+      wanted = ms === null ? null : Math.round(ms);
+      if (wanted === null) {
         show(null);
         return askNext();
       }
-      // The app drops it for newer asks, so it's asked again once these stop.
       if (asking?.kept) drop();
       if (none || timer) return;
       const send = () => {
         timer = undefined;
         asked = performance.now();
         if (wanted === null) return;
+        seekOrder.set(wanted, ++seekSeq);
         note(wanted, 'seek');
         requests.want(wanted, current?.positionMs);
       };
@@ -180,15 +247,30 @@ export function thumbnailFeed(
       if (wait <= 0) send();
       else timer = setTimeout(send, wait);
     },
-    wantRow(positions, focusMs = 0) {
+    wantRow(positions, focusMs = 0, fetch = true) {
       if (!positions) {
         rowWanted = [];
         rowSkipped.clear();
+        if (requests.wantRow) {
+          // Keep cached URL map warm in JS so re-opening the strip is instant.
+          if (!none && !stopped) requests.wantRow([], false);
+          return;
+        }
         if (row.size) row = new Map();
         return askNext();
       }
-      rowWanted = nearestFirst(positions, focusMs);
-      const stale = [...row.keys()].filter((p) => !positions.includes(p));
+      const rounded = positions.map((p) => Math.round(p));
+      rowWanted = nearestFirst(rounded, Math.round(focusMs));
+      if (requests.wantRow) {
+        if (!none && !stopped) {
+          requests.wantRow(
+            rowWanted.filter((p) => !row.has(p)),
+            fetch
+          );
+        }
+        return;
+      }
+      const stale = [...row.keys()].filter((p) => !rounded.includes(p));
       if (stale.length > ROW_KEPT) {
         row = new Map(row);
         for (const p of stale.slice(0, stale.length - ROW_KEPT)) row.delete(p);
@@ -198,13 +280,33 @@ export function thumbnailFeed(
     },
     row: () => (none ? null : row),
     keep(positions, focusMs = 0) {
-      keptWanted = nearestFirst(positions, focusMs);
+      const wire: number[] = [];
+      for (const orig of positions) {
+        const r = Math.round(orig);
+        const list = keptKeys.get(r);
+        if (list) {
+          if (!list.includes(orig)) list.push(orig);
+        } else {
+          keptKeys.set(r, [orig]);
+        }
+        if (!wire.includes(r)) wire.push(r);
+      }
+      keptWanted = nearestFirst(wire, Math.round(focusMs));
       keptSkipped.clear();
+      if (requests.keep) {
+        if (!none && !stopped) {
+          requests.keep(keptWanted.filter((p) => !keptDone.has(p)));
+        }
+        return;
+      }
       askNext();
     },
     kept: () => (none ? null : kept),
-    prepare() {
-      if (!none) requests.prepare();
+    prepare(playheadMs?: number) {
+      if (!none)
+        requests.prepare(
+          playheadMs === undefined ? undefined : Math.round(playheadMs)
+        );
     },
     current: () => current,
     subscribe(listener) {

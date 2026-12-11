@@ -9,6 +9,8 @@ import type { ThumbnailFeed } from '@/lib/playback/thumbnails';
  */
 const TILES = 9;
 const SLIDE_MS = 150;
+/** Wait past key-repeat bursts before bursting uncached strip tiles. */
+const SETTLE_MS = 180;
 
 /** A remote's scrub: pictures a step apart, the one Select plays from in the middle. */
 export function ScrubStrip({
@@ -23,16 +25,20 @@ export function ScrubStrip({
   durationMs: number;
 }) {
   const half = (TILES - 1) / 2;
+  const baseMs = Math.round(atMs);
   const positions = Array.from(
     { length: TILES },
-    (_, i) => atMs + (i - half) * stepMs
+    (_, i) => baseMs + (i - half) * stepMs
   );
   const inside = (ms: number) => ms >= 0 && (!durationMs || ms <= durationMs);
   const wanted = positions.filter(inside).join(',');
-  React.useEffect(
-    () => feed.wantRow(wanted.split(',').map(Number), atMs),
-    [feed, wanted, atMs]
-  );
+  React.useEffect(() => {
+    const list = wanted ? wanted.split(',').map(Number) : [];
+    // Immediate disk-only check while sliding; parallel network burst once settled.
+    feed.wantRow(list, baseMs, false);
+    const timer = setTimeout(() => feed.wantRow(list, baseMs, true), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [feed, wanted, baseMs]);
   React.useEffect(() => () => feed.wantRow(null), [feed]);
   const pictures = React.useSyncExternalStore(feed.subscribe, feed.row);
 
@@ -73,7 +79,7 @@ export function ScrubStrip({
           const picture = pictures.get(ms);
           return (
             <div
-              key={i}
+              key={ms}
               data-picked={picked || undefined}
               className={cn(
                 'flex w-56 flex-none flex-col items-center gap-1.5',

@@ -15,7 +15,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
-import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
 
 /**
  * The bundled web app, served from the APK's `assets/web` at a secure origin,
@@ -39,7 +40,7 @@ class WebApp(private val devUrl: String?) {
         chooseFiles: (multiple: Boolean, picked: ValueCallback<Array<Uri>>) -> Unit,
         openIntent: (link: String) -> Unit,
         rendererGone: (crashed: Boolean) -> Unit,
-        thumbnail: (path: String) -> ByteArray?,
+        thumbnail: (path: String) -> File?,
     ) {
         val assets = WebViewAssetLoader.AssetsPathHandler(webView.context)
         val loader = WebViewAssetLoader.Builder()
@@ -80,8 +81,18 @@ class WebApp(private val devUrl: String?) {
                 view: WebView,
                 request: WebResourceRequest,
             ): WebResourceResponse? =
-                request.url.path?.let(thumbnail)?.let { WebResourceResponse("image/jpeg", null, ByteArrayInputStream(it)) }
-                    ?: loader.shouldInterceptRequest(request.url)
+                request.url.path?.let(thumbnail)?.let { file ->
+                    runCatching {
+                        WebResourceResponse(
+                            "image/jpeg",
+                            null,
+                            200,
+                            "OK",
+                            mapOf("Cache-Control" to "public, max-age=31536000, immutable"),
+                            FileInputStream(file),
+                        )
+                    }.getOrNull()
+                } ?: loader.shouldInterceptRequest(request.url)
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (originOf(request.url.toString()) in origins) return false
