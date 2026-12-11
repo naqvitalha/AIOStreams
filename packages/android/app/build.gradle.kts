@@ -32,7 +32,8 @@ android {
     namespace = "io.github.viren070.aiostreams"
 
     defaultConfig {
-        applicationId = "io.github.viren070.aiostreams"
+        applicationId = "io.github.viren070.aiostreams" +
+            providers.gradleProperty("aiostreams.appIdSuffix").getOrElse("")
         // CI names nightlies and counts builds; release-please keeps version.txt.
         versionName = providers.gradleProperty("aiostreams.version")
             .orElse(providers.fileContents(rootProject.layout.projectDirectory.file("version.txt")).asText.map(String::trim))
@@ -42,7 +43,7 @@ android {
         val feed = providers.gradleProperty("aiostreams.updateFeed")
             .getOrElse("https://github.com/Viren070/AIOStreams/releases/download")
         buildConfigField("String", "UPDATE_FEED", "\"$feed\"")
-        resValue("string", "app_name", "AIOStreams")
+        resValue("string", "app_name", providers.gradleProperty("aiostreams.appName").getOrElse("AIOStreams"))
         val inspectable = providers.gradleProperty("aiostreams.inspectable").getOrElse("false")
         buildConfigField("boolean", "INSPECTABLE", inspectable)
     }

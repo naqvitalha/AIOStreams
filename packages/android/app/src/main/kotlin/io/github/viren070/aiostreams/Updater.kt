@@ -111,8 +111,8 @@ class Updater(
 
     /** `requested` null keeps the channel this copy came from. */
     private fun check(requested: String?) = worker.execute {
-        // A build the release workflow didn't sign can't take its updates.
-        if (BuildConfig.DEBUG) return@execute report("off")
+        // A build the release workflow didn't sign (or with an empty feed) can't take its updates.
+        if (BuildConfig.DEBUG || BuildConfig.UPDATE_FEED.isBlank()) return@execute report("off")
         if (requested != null && requested != channel) {
             channel = requested
             ready = null
