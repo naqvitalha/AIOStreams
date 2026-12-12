@@ -487,7 +487,11 @@ export const settings = {
     mergeNextUp: syncedFlag('mergeNextUp', true),
     combineSearch: syncedFlag('combineSearch'),
     blurSpoilers: syncedFlag('blurSpoilers'),
-    heroMode: syncedChoice<HeroMode>('heroMode', HERO_MODES, 'rotate'),
+    heroMode: device<HeroMode>(
+      'aiostreams-web-interface-hero-mode',
+      () => (onTv() ? 'corner' : 'rotate'),
+      HERO_MODES
+    ),
     heroSeconds: syncedChoice<number>('heroSeconds', HERO_SECONDS, 9),
     liveTv: syncedChoice<LiveTvPlace>('liveTv', LIVE_TV_PLACES, 'home'),
     episodeLayout: device<EpisodeLayout>(
