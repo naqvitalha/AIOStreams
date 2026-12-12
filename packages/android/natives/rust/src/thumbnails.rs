@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use aiostreams_container::{Keyframes, Options};
-use aiostreams_thumbs::{Settings, Source, priority};
+use aiostreams_thumbs::{Settings, Source};
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JLongArray, JObject, JObjectArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
@@ -16,18 +16,29 @@ use crate::thumb_store::{
 };
 
 const RETRY: Duration = Duration::from_secs(10);
-const FETCHED_HI_CAP: usize = 3;
+const FETCHED_HI_CAP: usize = 9;
 const FETCHED_BG_CAP: usize = 2;
 
 fn render_settings() -> Settings {
     Settings {
         width: 320,
-        workers: 1,
+        workers: 2,
         samples: 2,
         quality: 72,
         keep_decoders: Duration::from_secs(5),
         cache: 0,
         fetches: 3,
+    }
+}
+
+fn gentle_priority() {
+    #[cfg(unix)]
+    unsafe {
+        unsafe extern "C" {
+            fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+        }
+        // Gently below playback (nice +5) without SCHED_IDLE starvation during active scrubs.
+        setpriority(0, 0, 5);
     }
 }
 
@@ -66,8 +77,8 @@ struct State {
     busy: HashSet<usize>,
     failed: HashSet<usize>,
     failing: bool,
-    fetched_hi: Vec<(usize, Vec<u8>)>,
-    fetched_bg: VecDeque<(usize, Vec<u8>)>,
+    fetched_hi: Vec<(usize, Vec<u8>, u64)>,
+    fetched_bg: VecDeque<(usize, Vec<u8>, u64)>,
     cached: HashSet<u64>,
     written_since_sweep: u64,
     keyframes: Option<Arc<Keyframes>>,
@@ -319,19 +330,25 @@ impl Shared {
                     s = self.wake.wait(s).unwrap();
                 }
             };
+            let fetch_started = Instant::now();
             let packet = source.packet(idx);
+            let fetch_ms = fetch_started.elapsed().as_millis() as u64;
             let mut s = self.state.lock().unwrap();
             match packet {
                 Ok(pkt) => {
                     if is_hi {
-                        s.fetched_hi.push((idx, pkt));
+                        s.fetched_hi.push((idx, pkt, fetch_ms));
                     } else {
-                        s.fetched_bg.push_back((idx, pkt));
+                        s.fetched_bg.push_back((idx, pkt, fetch_ms));
                     }
                 }
                 Err(e) => {
                     s.busy.remove(&idx);
                     s.failed.insert(idx);
+                    if s.hover.is_some_and(|(ms, _)| kf.at(ms) == idx) {
+                        s.hover = None;
+                    }
+                    s.row.retain(|&req_ms| kf.at(req_ms) != idx);
                     if !std::mem::replace(&mut s.failing, true) {
                         let ms = kf.entries[idx].time_ms;
                         log::warn!(target: "thumbnails", "fetch failed at {ms} ms: {e}");
@@ -352,11 +369,12 @@ impl Shared {
         burst_only: bool,
     ) {
         if !burst_only {
-            priority::background();
+            gentle_priority();
         }
         let mut last_used: Option<Instant> = None;
+        let mut bg_logged: u64 = 0;
         loop {
-            let (idx, packet) = {
+            let (idx, packet, fetch_ms, was_hi) = {
                 let mut s = self.state.lock().unwrap();
                 loop {
                     if s.closed {
@@ -367,26 +385,28 @@ impl Shared {
                         self.wake.notify_all();
                     }
 
-                    // P0 hover first, then earliest P1 row tile, then (for decode-0) P2/P3 bg.
+                    // P0 hover first, then earliest P1 row tile, then (only once urgent queue is empty) P2/P3 bg.
                     let hover_idx = s.hover.map(|(ms, _)| kf.at(ms));
                     let hi_pos = hover_idx
-                        .and_then(|h| s.fetched_hi.iter().position(|(i, _)| *i == h))
+                        .and_then(|h| s.fetched_hi.iter().position(|(i, _, _)| *i == h))
                         .or_else(|| {
                             s.row
                                 .iter()
                                 .map(|&ms| kf.at(ms))
-                                .find_map(|r| s.fetched_hi.iter().position(|(i, _)| *i == r))
+                                .find_map(|r| s.fetched_hi.iter().position(|(i, _, _)| *i == r))
                         });
                     if let Some(pos) = hi_pos {
-                        let item = s.fetched_hi.swap_remove(pos);
+                        let (i, pkt, fms) = s.fetched_hi.swap_remove(pos);
                         self.wake.notify_all();
-                        break item;
+                        break (i, pkt, fms, true);
                     }
                     if !burst_only
-                        && let Some(item) = s.fetched_bg.pop_front()
+                        && s.hover.is_none()
+                        && s.row.is_empty()
+                        && let Some((i, pkt, fms)) = s.fetched_bg.pop_front()
                     {
                         self.wake.notify_all();
-                        break item;
+                        break (i, pkt, fms, false);
                     }
                     if let Some(used_at) = last_used {
                         let elapsed = used_at.elapsed();
@@ -406,6 +426,7 @@ impl Shared {
 
             let kf_ms = kf.entries[idx].time_ms;
             let seq = self.write_seq.fetch_add(1, Ordering::Relaxed);
+            let decode_started = Instant::now();
             let rendered = renderer
                 .render(&packet)
                 .map_err(|e| e.to_string())
@@ -415,6 +436,23 @@ impl Shared {
                         .map(|path| (path, len))
                         .map_err(|e| e.to_string())
                 });
+            let decode_ms = decode_started.elapsed().as_millis() as u64;
+            if rendered.is_ok() {
+                if was_hi {
+                    log::info!(
+                        target: "thumbnails",
+                        "hi at={kf_ms}ms fetch={fetch_ms}ms decode={decode_ms}ms"
+                    );
+                } else {
+                    bg_logged += 1;
+                    if bg_logged == 1 || bg_logged.is_multiple_of(20) {
+                        log::info!(
+                            target: "thumbnails",
+                            "bg #{bg_logged} at={kf_ms}ms fetch={fetch_ms}ms decode={decode_ms}ms"
+                        );
+                    }
+                }
+            }
 
             let (events, do_sweep) = {
                 let mut s = self.state.lock().unwrap();
@@ -428,6 +466,10 @@ impl Shared {
                     }
                     Err(e) => {
                         s.failed.insert(idx);
+                        if s.hover.is_some_and(|(ms, _)| kf.at(ms) == idx) {
+                            s.hover = None;
+                        }
+                        s.row.retain(|&req_ms| kf.at(req_ms) != idx);
                         if !std::mem::replace(&mut s.failing, true) {
                             log::warn!(target: "thumbnails", "decode failed at {kf_ms} ms: {e}");
                         }
@@ -515,7 +557,7 @@ fn prune_stale_hi(s: &mut State, kf: &Keyframes) -> bool {
     let hover_idx = s.hover.map(|(ms, _)| kf.at(ms));
     let row_idxs: Vec<usize> = s.row.iter().map(|&ms| kf.at(ms)).collect();
     let busy = &mut s.busy;
-    s.fetched_hi.retain(|(i, _)| {
+    s.fetched_hi.retain(|(i, _, _)| {
         let wanted = hover_idx == Some(*i) || row_idxs.contains(i);
         if !wanted {
             busy.remove(i);
@@ -543,7 +585,11 @@ fn next_hi_fetch(s: &State, kf: &Keyframes) -> Option<usize> {
 }
 
 fn next_bg_fetch(s: &mut State, kf: &Keyframes) -> Option<usize> {
-    if s.buffering || s.fetched_bg.len() >= FETCHED_BG_CAP {
+    if s.buffering
+        || s.hover.is_some()
+        || !s.row.is_empty()
+        || s.fetched_bg.len() >= FETCHED_BG_CAP
+    {
         return None;
     }
     let ready = |idx: usize, s: &State| {
