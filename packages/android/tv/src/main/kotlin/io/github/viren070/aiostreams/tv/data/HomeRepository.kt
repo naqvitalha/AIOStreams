@@ -144,17 +144,20 @@ class HomeRepository(
     var nextUpIds: Set<String> = emptySet()
         private set
 
-    /** Instant disk-cached Home rows (including cached first pages of catalogs) for <100ms startup. */
-    suspend fun loadCachedInitialRows(): List<HomeRow> {
+    /** Instant disk-cached Home rows (only top [eagerCatalogLimit] catalogs eagerly so frame 1 paints in <40ms). */
+    suspend fun loadCachedInitialRows(eagerCatalogLimit: Int = 4): List<HomeRow> {
         val cache = apiCache ?: return emptyList()
         val snap = cache.read(cacheScope, KEY_HOME_SNAPSHOT, HomeSnapshotDto.serializer()) ?: return emptyList()
         nextUpIds = snap.nextUp.mapTo(HashSet()) { it.id }
         val baseRows = buildInitialRows(snap.resume, snap.nextUp, snap.upcoming, snap.libraries)
+        var catalogIdx = 0
         return coroutineScope {
             baseRows.map { row ->
+                val parentId = row.parentId
+                val shouldReadEagerly = parentId != null && catalogIdx++ < eagerCatalogLimit
                 async {
-                    val parentId = row.parentId ?: return@async row
-                    val cachedPage = cache.read(cacheScope, "cat:$parentId", BaseItemQueryResult.serializer())
+                    if (!shouldReadEagerly) return@async row
+                    val cachedPage = cache.read(cacheScope, "cat:${parentId!!}", BaseItemQueryResult.serializer())
                     if (cachedPage != null && cachedPage.items.isNotEmpty()) {
                         // Keep loadedOnce = false so HomeScreenView still silently refreshes from network.
                         row.copy(

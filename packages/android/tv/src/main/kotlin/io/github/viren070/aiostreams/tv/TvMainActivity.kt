@@ -183,7 +183,7 @@ class TvMainActivity : ComponentActivity() {
 
     private fun startPlayback(request: PlaybackLaunchRequest) {
         playbackReturnFocus = WeakReference(currentFocus)
-        binding.uiContainer.visibility = View.GONE
+        binding.uiContainer.visibility = View.INVISIBLE
         teardownPlayerOverlay()
 
         val overlay = PlayerOverlayView(

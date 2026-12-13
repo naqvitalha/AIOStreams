@@ -468,8 +468,9 @@ class TvShellView(
         closePicker(restoreFocus = false)
         if (activeDetails == null) {
             homeReturnFocus = WeakReference(binding.shellRoot.findFocus())
-            binding.shellContent.visibility = View.GONE
-            binding.navRail.visibility = View.GONE
+            // INVISIBLE skips GPU draw and focus while preserving RecyclerView scroll offsets pixel-for-pixel.
+            binding.shellContent.visibility = View.INVISIBLE
+            binding.navRail.visibility = View.INVISIBLE
             binding.railScrim.visibility = View.INVISIBLE
         } else {
             detachActiveDetails()

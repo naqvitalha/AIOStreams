@@ -186,21 +186,22 @@ class HomeScreenView(
     }
 
     private fun loadHome() {
-        binding.homeLoading.visibility = View.VISIBLE
+        binding.homeLoading.visibility = View.GONE
         binding.homeEmpty.visibility = View.GONE
         screenScope.launch {
-            // Phase 1: Instant load from disk cache (< 100ms cold start).
-            val cached = repo.loadCachedInitialRows()
+            // Phase 1: Instant load from disk cache (first 4 visible catalogs only so frame 1 paints in <40ms).
+            val cached = repo.loadCachedInitialRows(eagerCatalogLimit = 4)
             if (cached.isNotEmpty()) {
                 rows.clear()
                 rows.addAll(cached)
-                binding.homeLoading.visibility = View.GONE
                 publishRows()
                 rows.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.let { first ->
                     lastHeroId = first.id
                     renderHeroText(first)
                     renderHeroMedia(first)
                 }
+            } else {
+                binding.homeLoading.visibility = View.VISIBLE
             }
 
             // Phase 2: Revalidate from network in background and smoothly patch any diffs.
