@@ -3,10 +3,12 @@ package io.github.viren070.aiostreams.tv.data
 import android.os.Build
 import io.github.viren070.aiostreams.logs.AppLog
 import io.github.viren070.aiostreams.tv.BuildConfig
+import io.github.viren070.aiostreams.tv.api.AiostreamsServerExt
 import io.github.viren070.aiostreams.tv.api.ApiException
 import io.github.viren070.aiostreams.tv.api.AuthResult
 import io.github.viren070.aiostreams.tv.api.ConnectionException
 import io.github.viren070.aiostreams.tv.api.JellyfinClient
+import io.github.viren070.aiostreams.tv.api.PublicSystemInfo
 import io.github.viren070.aiostreams.tv.api.PickableUser
 import io.github.viren070.aiostreams.tv.api.SavedServer
 import io.github.viren070.aiostreams.tv.api.ServerInfo
@@ -105,48 +107,37 @@ class SessionManager(
 
     fun start() {
         cancelAllJobs()
-        _phase.value = SessionPhase.Loading()
-        activeJob = scope.launch {
-            val boot = withContext(Dispatchers.IO) {
-                deviceId = store.deviceId()
-                val currentBase = store.currentServerBase()
-                val target = store.savedServers().firstOrNull { it.base == currentBase } ?: return@withContext null
-                val stored = store.readCredentials(target.base)
-                val cachedUser = store.readCachedUser(target.base)
-                val cachedRawInfo = store.readCachedServerInfo(target.base)
-                val cachedPrefs = if (cachedUser != null) store.readSyncedPrefs(target.base, cachedUser.id) else emptyMap()
-                BootSnapshot(target, stored, cachedUser, cachedRawInfo, cachedPrefs)
-            }
-            if (boot == null) {
-                showServers()
-                return@launch
-            }
-            // Instant cold start: render cached session immediately, then validate & refresh in background.
-            if (boot.stored != null && boot.cachedUser != null && boot.cachedRawInfo != null) {
-                val cachedInfo = ServerInfo.from(boot.cachedRawInfo)
-                JellyfinClient.allowHints(boot.server.base, cachedInfo.hasFeature("clientHints"))
-                val client = newClient(boot.server.base, boot.stored.token)
-                _phase.value = SessionPhase.Ready(
-                    server = boot.server,
-                    info = cachedInfo,
-                    client = client,
-                    user = boot.cachedUser,
-                    syncedPrefs = boot.cachedPrefs,
-                )
-                refreshCachedSession(boot.server, boot.stored, client)
-            } else {
-                connectToServer(boot.server)
-            }
+        // Read tiny local SharedPreferences synchronously so signed-in cold launch opens straight
+        // into cached Home on frame 1 with zero "Connecting to ..." splash screen.
+        deviceId = store.deviceId()
+        val currentBase = store.currentServerBase()
+        val target = store.savedServers().firstOrNull { it.base == currentBase }
+        if (target == null) {
+            showServers()
+            return
+        }
+        val stored = store.readCredentials(target.base)
+        if (stored != null) {
+            val cachedUser = store.readCachedUser(target.base)
+                ?: UserDto(id = stored.userId, name = "")
+            val cachedRawInfo = store.readCachedServerInfo(target.base)
+                ?: PublicSystemInfo(serverName = target.name, aiostreams = AiostreamsServerExt())
+            val cachedPrefs = store.readSyncedPrefs(target.base, cachedUser.id)
+            val cachedInfo = ServerInfo.from(cachedRawInfo)
+            JellyfinClient.allowHints(target.base, cachedInfo.hasFeature("clientHints"))
+            val client = newClient(target.base, stored.token)
+            _phase.value = SessionPhase.Ready(
+                server = target,
+                info = cachedInfo,
+                client = client,
+                user = cachedUser,
+                syncedPrefs = cachedPrefs,
+            )
+            refreshCachedSession(target, stored, client)
+        } else {
+            connectToServer(target)
         }
     }
-
-    private data class BootSnapshot(
-        val server: SavedServer,
-        val stored: StoredCredentials?,
-        val cachedUser: UserDto?,
-        val cachedRawInfo: io.github.viren070.aiostreams.tv.api.PublicSystemInfo?,
-        val cachedPrefs: Map<String, String>,
-    )
 
     private fun refreshCachedSession(
         server: SavedServer,
