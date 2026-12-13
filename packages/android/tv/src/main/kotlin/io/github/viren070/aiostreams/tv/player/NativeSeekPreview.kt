@@ -53,6 +53,7 @@ class NativeSeekPreview(
     private var openedDurationMs: Long = 0L
     private var openedBuffering: Boolean = false
     private var openedChapters: LongArray = LongArray(0)
+    private var decodedSinceOpen: Boolean = false
     private var lastShownFile: String? = null
     private var lastWantUptimeMs: Long = 0L
     private val tempStorage = ByteArray(16 * 1024)
@@ -68,9 +69,10 @@ class NativeSeekPreview(
         if (!isLowRamDevice) return@Runnable
         val gen = openGen.get()
         postWorker {
-            if (released || openGen.get() != gen) return@postWorker
+            if (released || openGen.get() != gen || !decodedSinceOpen) return@postWorker
             // Free Rust's FFmpeg 4K HEVC decoder (~60-80 MB native RAM) once user stops scrubbing;
             // cached JPEGs on disk and cachedFrames TreeMap remain intact.
+            decodedSinceOpen = false
             closeHandleOnWorker()
         }
     }
@@ -83,6 +85,7 @@ class NativeSeekPreview(
             if (released || openGen.get() != gen) return@postWorker
             val h = ensureHandleOnWorker(gen)
             if (h != 0L) {
+                decodedSinceOpen = true
                 lastWantUptimeMs = SystemClock.uptimeMillis()
                 runCatching { Thumbnails.want(h, target, lastShownMs) }
             }
@@ -118,11 +121,10 @@ class NativeSeekPreview(
             openedDurationMs = durationMs
             openedBuffering = buffering
             openedChapters = chapterTimesMs
-            // On <=2.3 GB Firestick, defer opening Rust's FFmpeg handle until the user actually scrubs
-            // so watching a movie uses 0 MB of thumbnail decoder RAM.
-            if (!isLowRamDevice) {
-                ensureHandleOnWorker(gen)
-            }
+            decodedSinceOpen = false
+            // Always open + prepare the lightweight MKV/MP4 Cues index (~200 KB, zero FFmpeg decoding)
+            // so the first seek thumbnail appears immediately without waiting for HTTP/index setup.
+            ensureHandleOnWorker(gen)
         }
     }
 
@@ -196,6 +198,7 @@ class NativeSeekPreview(
             if (h == 0L) return@postWorker
             val now = SystemClock.uptimeMillis()
             if (now - lastWantUptimeMs >= LIVE_WANT_THROTTLE_MS) {
+                decodedSinceOpen = true
                 lastWantUptimeMs = now
                 runCatching { Thumbnails.want(h, latestTargetMs.get().coerceAtLeast(0L), lastShownMs) }
             }

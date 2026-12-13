@@ -639,7 +639,8 @@ class NativePlayerController(
                 object : Player.Listener {
                     override fun onEvents(player: Player, events: Player.Events) {
                         val playing = sp.playWhenReady && sp.playbackState != Player.STATE_IDLE
-                        playerWindow.keepAwake(playing)
+                        val keepScreenOn = playing || (_uiState.value.active && app.settingsStore.oledScreensaverSec > 0)
+                        playerWindow.keepAwake(keepScreenOn)
                         audioFocus?.update(playing)
                     }
                 },

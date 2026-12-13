@@ -218,6 +218,12 @@ class SettingsScreenView(
             summary = "Changes the player seek bar and accent highlights",
             value = TvSettingsStore.ACCENT_THEMES.firstOrNull { it.first == settings.accentTheme }?.second ?: "Cinema Blue",
         ) { pickAccentTheme() }
+        rows += Row.Action(
+            id = "oled_screensaver",
+            title = "OLED Pause Screensaver",
+            summary = "Shows a true-black drifting clock when paused to prevent burn-in and keep Fire TV awake",
+            value = oledScreensaverLabel(settings.oledScreensaverSec),
+        ) { pickOledScreensaver() }
 
         rows += Row.Header("Account")
         if (phase.info.hasFeature("users")) {
@@ -320,6 +326,21 @@ class SettingsScreenView(
             settings.accentTheme = options[idx].first
             rebuildRows()
         }
+    }
+
+    private fun pickOledScreensaver() {
+        val options = TvSettingsStore.OLED_SCREENSAVER_OPTIONS
+        val labels = options.map(::oledScreensaverLabel)
+        showChoices("OLED Pause Screensaver", labels, options.indexOf(settings.oledScreensaverSec)) { idx ->
+            settings.oledScreensaverSec = options[idx]
+            rebuildRows()
+        }
+    }
+
+    private fun oledScreensaverLabel(sec: Int): String = when (sec) {
+        0 -> "Off"
+        60 -> "After 1 min"
+        else -> "After ${sec / 60} min"
     }
 
     private fun pickDialogueBoost() {

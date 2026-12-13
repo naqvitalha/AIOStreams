@@ -63,6 +63,13 @@ class TvSettingsStore internal constructor(
             if (ACCENT_THEMES.any { it.first == value }) prefs.edit().putString(KEY_ACCENT_THEME, value).apply()
         }
 
+    /** OLED pause screensaver timeout in seconds (0 = Off, 60, 120, 300). */
+    var oledScreensaverSec: Int
+        get() = prefs.getInt(KEY_OLED_SCREENSAVER_SEC, 0).takeIf { it in OLED_SCREENSAVER_OPTIONS } ?: 0
+        set(value) {
+            if (value in OLED_SCREENSAVER_OPTIONS) prefs.edit().putInt(KEY_OLED_SCREENSAVER_SEC, value).apply()
+        }
+
     fun accentColorInt(): Int =
         ACCENT_THEMES.firstOrNull { it.first == accentTheme }?.third ?: 0xFF4F9CF9.toInt()
 
@@ -152,6 +159,7 @@ class TvSettingsStore internal constructor(
         private const val KEY_PASSTHROUGH = "passthrough_mode"
         private const val KEY_PASSTHROUGH_CODECS = "passthrough_codecs"
         private const val KEY_ACCENT_THEME = "accent_theme"
+        private const val KEY_OLED_SCREENSAVER_SEC = "oled_screensaver_sec"
         private const val KEY_DIALOGUE_BOOST = "dialogue_boost"
         private const val KEY_NIGHT_MODE = "night_mode"
         private const val KEY_SUBTITLE_SCALE = "subtitle_scale"
@@ -201,6 +209,7 @@ class TvSettingsStore internal constructor(
         val PASSTHROUGH_MODES = setOf(PASSTHROUGH_AUTO, PASSTHROUGH_ALWAYS, PASSTHROUGH_OFF)
         val SUB_MODES = setOf(SUB_MODE_AUTO, SUB_MODE_ALWAYS, SUB_MODE_FORCED, SUB_MODE_OFF)
         val DIALOGUE_BOOSTS = listOf(0, 3, 6, 9, 12)
+        val OLED_SCREENSAVER_OPTIONS = listOf(0, 60, 120, 300)
         val SUBTITLE_SCALES = PlayerLogic.SUBTITLE_SCALES.map { it.first }
         val LANGUAGES = listOf(
             "" to "Auto (Account Default)",
