@@ -220,8 +220,8 @@ class SettingsScreenView(
         ) { pickAccentTheme() }
         rows += Row.Action(
             id = "oled_screensaver",
-            title = "OLED Pause Screensaver",
-            summary = "Shows a true-black drifting clock when paused to prevent burn-in and keep Fire TV awake",
+            title = "OLED Screensaver",
+            summary = "Shows a true-black drifting clock when idle anywhere in the app to prevent burn-in and keep Fire TV awake",
             value = oledScreensaverLabel(settings.oledScreensaverSec),
         ) { pickOledScreensaver() }
 
@@ -331,7 +331,7 @@ class SettingsScreenView(
     private fun pickOledScreensaver() {
         val options = TvSettingsStore.OLED_SCREENSAVER_OPTIONS
         val labels = options.map(::oledScreensaverLabel)
-        showChoices("OLED Pause Screensaver", labels, options.indexOf(settings.oledScreensaverSec)) { idx ->
+        showChoices("OLED Screensaver", labels, options.indexOf(settings.oledScreensaverSec)) { idx ->
             settings.oledScreensaverSec = options[idx]
             rebuildRows()
         }

@@ -17,12 +17,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 import kotlin.random.Random
 
 /**
- * True-black (#000000) OLED burn-in-safe screensaver shown after playback is paused for the
- * user's configured delay. Slowly shifts a dim clock + paused title across the screen every 20s
- * so no OLED pixel stays lit in one place, while keeping FLAG_KEEP_SCREEN_ON so Firestick won't sleep.
+ * True-black (#000000) OLED burn-in-safe screensaver shown when the app is idle (browsing or
+ * paused) for the user's configured delay. Slowly shifts a dim clock + label across the screen
+ * every 20s so no OLED pixel stays lit in one place, while keeping FLAG_KEEP_SCREEN_ON so Fire TV won't sleep.
  */
 class OledScreensaverOverlay(
     context: Context,
@@ -76,11 +77,17 @@ class OledScreensaverOverlay(
     }
 
     private var driftJob: Job? = null
+    private var returnFocus: WeakReference<View>? = null
     val isShowing: Boolean get() = root.visibility == View.VISIBLE
 
-    fun show(title: String) {
-        titleView.text = if (title.isNotBlank()) "Paused  ·  $title" else "Paused"
+    fun show(subtitle: String, currentFocus: View? = null) {
+        if (currentFocus != null && currentFocus !== root) {
+            returnFocus = WeakReference(currentFocus)
+        }
+        titleView.text = subtitle
+        titleView.visibility = if (subtitle.isNotBlank()) View.VISIBLE else View.GONE
         updateClock()
+        root.bringToFront()
         root.visibility = View.VISIBLE
         root.alpha = 0f
         root.animate().alpha(1f).setDuration(350L).start()
@@ -103,6 +110,8 @@ class OledScreensaverOverlay(
         if (root.visibility != View.GONE) {
             root.animate().cancel()
             root.visibility = View.GONE
+            returnFocus?.get()?.takeIf { it.isAttachedToWindow && it.isShown }?.requestFocus()
+            returnFocus = null
         }
     }
 

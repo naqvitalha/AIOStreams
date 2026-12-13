@@ -385,7 +385,7 @@ class NativePlayerController(
         releaseEngineLocked()
         releaseHardwareHooks()
         frameRates.restore()
-        playerWindow.keepAwake(false)
+        playerWindow.keepAwake(app.settingsStore.oledScreensaverSec > 0)
         playerWindow.setImmersive(false)
         main.removeCallbacksAndMessages(null)
 
@@ -639,7 +639,7 @@ class NativePlayerController(
                 object : Player.Listener {
                     override fun onEvents(player: Player, events: Player.Events) {
                         val playing = sp.playWhenReady && sp.playbackState != Player.STATE_IDLE
-                        val keepScreenOn = playing || (_uiState.value.active && app.settingsStore.oledScreensaverSec > 0)
+                        val keepScreenOn = playing || app.settingsStore.oledScreensaverSec > 0
                         playerWindow.keepAwake(keepScreenOn)
                         audioFocus?.update(playing)
                     }

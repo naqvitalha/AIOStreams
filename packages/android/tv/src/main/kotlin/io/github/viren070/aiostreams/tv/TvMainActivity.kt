@@ -5,6 +5,8 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -23,11 +25,14 @@ import io.github.viren070.aiostreams.tv.ui.auth.UnreachableView
 import io.github.viren070.aiostreams.tv.ui.browse.TvVoiceSearch
 import io.github.viren070.aiostreams.tv.ui.home.TvShellView
 import io.github.viren070.aiostreams.tv.ui.picker.StreamPickerView
+import io.github.viren070.aiostreams.tv.ui.player.OledScreensaverOverlay
 import io.github.viren070.aiostreams.tv.ui.player.PlayerOverlayView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 
@@ -48,6 +53,9 @@ class TvMainActivity : ComponentActivity() {
     private var playerOverlay: PlayerOverlayView? = null
     private var playerStreamPicker: StreamPickerView? = null
     private var playbackReturnFocus: WeakReference<View>? = null
+    private lateinit var oledScreensaver: OledScreensaverOverlay
+    private var screensaverJob: Job? = null
+    private var lastPlaybackActivelyPlaying = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,6 +73,20 @@ class TvMainActivity : ComponentActivity() {
             videoStage = binding.videoStage,
             scope = uiScope,
         )
+        oledScreensaver = OledScreensaverOverlay(this, uiScope)
+        binding.root.addView(
+            oledScreensaver.root,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        uiScope.launch {
+            playerController.uiState.collect { st ->
+                val activelyPlaying = st.active && !st.paused && st.error == null
+                if (activelyPlaying != lastPlaybackActivelyPlaying) {
+                    lastPlaybackActivelyPlaying = activelyPlaying
+                    resetScreensaverTimer()
+                }
+            }
+        }
         if (savedInstanceState == null) handleIncomingIntent(intent)
         session = SessionManager(
             http = app.httpClient,
@@ -119,6 +141,16 @@ class TvMainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (oledScreensaver.isShowing) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                oledScreensaver.dismiss()
+                resetScreensaverTimer()
+            }
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            resetScreensaverTimer()
+        }
         if (playerStreamPicker == null) {
             val overlay = playerOverlay
             if (overlay != null && overlay.dispatchKey(event)) {
@@ -141,12 +173,51 @@ class TvMainActivity : ComponentActivity() {
         if (ready != null) {
             playerController.flushPendingStops(ready.client, ready.user.id)
         }
+        resetScreensaverTimer()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) resetScreensaverTimer()
     }
 
     override fun onStop() {
+        screensaverJob?.cancel()
+        screensaverJob = null
+        oledScreensaver.dismiss()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         playerController.onActivityStop()
         session.onBackground()
         super.onStop()
+    }
+
+    private fun resetScreensaverTimer() {
+        val delaySec = (application as TvApp).settingsStore.oledScreensaverSec
+        val keepAwake = delaySec > 0 || lastPlaybackActivelyPlaying
+        if (keepAwake) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        screensaverJob?.cancel()
+        screensaverJob = null
+        if (delaySec <= 0 || lastPlaybackActivelyPlaying) {
+            oledScreensaver.dismiss()
+            return
+        }
+        if (oledScreensaver.isShowing) return
+        screensaverJob = uiScope.launch {
+            delay(delaySec * 1000L)
+            if (!lastPlaybackActivelyPlaying && (application as TvApp).settingsStore.oledScreensaverSec > 0) {
+                val st = playerController.uiState.value
+                val label = if (st.active) {
+                    if (st.title.isNotBlank()) "Paused  ·  ${st.title}" else "Paused"
+                } else {
+                    "AIOStreams Native"
+                }
+                oledScreensaver.show(label, currentFocus)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

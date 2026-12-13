@@ -76,12 +76,10 @@ class PlayerOverlayView(
     private var scrubTapCount = 0
     private var lastScrubTapUptime = 0L
 
-    // Quick-skip indicator & OLED pause screensaver
+    // Quick-skip indicator
     private var quickSkipJob: Job? = null
     private var quickSkipTotalSec = 0
     private var lastQuickSkipUptime = 0L
-    private var screensaverJob: Job? = null
-    private val screensaver = OledScreensaverOverlay(context, overlayScope)
 
     // Up Next state
     private var upNextDismissedForId: String? = null
@@ -117,11 +115,6 @@ class PlayerOverlayView(
             autoHideJob?.cancel()
             onOpenStreamSwitcher()
         }
-        // Attach OLED screensaver on top of the entire player overlay.
-        binding.playerOverlayRoot.addView(
-            screensaver.root,
-            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-        )
         // Show Episodes immediately on TV episodes so the bottom bar doesn't jump 1s later.
         binding.playerBtnEpisodes.isVisible = controller.currentLaunch?.item?.type == "Episode"
         binding.playerBtnSkip.setOnClickListener {
@@ -156,19 +149,6 @@ class PlayerOverlayView(
     fun dispatchKey(event: KeyEvent): Boolean {
         val code = event.keyCode
         val isDown = event.action == KeyEvent.ACTION_DOWN
-
-        // Any remote key press wakes and dismisses the OLED screensaver cleanly without triggering an action.
-        if (screensaver.isShowing) {
-            if (isDown) {
-                screensaver.dismiss()
-                updateScreensaverTimer(lastState)
-            }
-            return true
-        }
-        // Reset pause screensaver idle timer on any interaction while paused.
-        if (isDown && lastState.paused) {
-            updateScreensaverTimer(lastState)
-        }
         val hasError = lastState.error != null
 
         // Preserve Fire OS HDMI-relink guard: ignore virtual-keyboard PAUSE during display mode switch.
@@ -327,8 +307,6 @@ class PlayerOverlayView(
     fun destroy() {
         activeDialog?.dismiss()
         activeDialog = null
-        screensaver.dismiss()
-        screensaverJob?.cancel()
         quickSkipJob?.cancel()
         autoHideJob?.cancel()
         scrubCommitJob?.cancel()
@@ -461,32 +439,6 @@ class PlayerOverlayView(
             showControls(requestFocus = true)
         } else if ((!state.paused && prev.paused) || (state.started && !prev.started)) {
             scheduleAutoHide()
-        }
-        updateScreensaverTimer(state)
-    }
-
-    private fun updateScreensaverTimer(state: NativePlaybackState) {
-        val delaySec = (context.applicationContext as TvApp).settingsStore.oledScreensaverSec
-        val eligible = delaySec > 0 &&
-            state.paused &&
-            state.started &&
-            !state.buffering &&
-            !scrubbing &&
-            state.error == null &&
-            activeDialog == null
-        if (!eligible) {
-            screensaverJob?.cancel()
-            screensaverJob = null
-            screensaver.dismiss()
-            return
-        }
-        if (screensaver.isShowing) return
-        screensaverJob?.cancel()
-        screensaverJob = overlayScope.launch {
-            delay(delaySec * 1000L)
-            if (lastState.paused && lastState.started && !scrubbing && activeDialog == null && lastState.error == null) {
-                screensaver.show(lastState.title)
-            }
         }
     }
 
