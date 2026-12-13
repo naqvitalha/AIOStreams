@@ -262,7 +262,7 @@ class SettingsScreenView(
         ) { clearAllCaches() }
         rows += Row.Action(
             id = "about",
-            title = "AIOStreams Custom 2",
+            title = "AIOStreams Native",
             summary = "Pure-native Android TV client (zero WebView)",
             value = "v${BuildConfig.VERSION_NAME}",
             onClick = {},

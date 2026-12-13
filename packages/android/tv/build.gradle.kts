@@ -13,7 +13,7 @@ android {
             .orElse(providers.fileContents(rootProject.layout.projectDirectory.file("version.txt")).asText.map(String::trim))
             .get()
         versionCode = providers.gradleProperty("aiostreams.versionCode").map(String::toInt).getOrElse(1)
-        resValue("string", "app_name", providers.gradleProperty("aiostreams.appName").getOrElse("AIOStreams Custom 2"))
+        resValue("string", "app_name", providers.gradleProperty("aiostreams.appName").getOrElse("AIOStreams Native"))
     }
 
     val targetAbis = providers.gradleProperty("aiostreams.abi")
@@ -43,7 +43,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            resValue("string", "app_name", "AIOStreams Custom 2 Debug")
+            resValue("string", "app_name", "AIOStreams Native Debug")
         }
         release {
             isMinifyEnabled = true
