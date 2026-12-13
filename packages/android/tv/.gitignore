@@ -1,0 +1,5 @@
+# Root .gitignore ignores any "data/" directory; keep Kotlin source packages tracked.
+!src/main/kotlin/**/data/
+!src/main/kotlin/**/data/**
+!src/test/kotlin/**/data/
+!src/test/kotlin/**/data/**
