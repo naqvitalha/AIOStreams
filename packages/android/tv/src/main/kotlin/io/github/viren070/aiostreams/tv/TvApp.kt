@@ -25,7 +25,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 object ImageBudget {
-    const val MEMORY_CACHE_BYTES: Long = 18L * 1024L * 1024L
+    const val MEMORY_CACHE_BYTES: Long = 12L * 1024L * 1024L
     const val DISK_CACHE_BYTES: Long = 50L * 1024L * 1024L
     const val MAX_HTTP_REQUESTS: Int = 32
     const val MAX_HTTP_REQUESTS_PER_HOST: Int = 16

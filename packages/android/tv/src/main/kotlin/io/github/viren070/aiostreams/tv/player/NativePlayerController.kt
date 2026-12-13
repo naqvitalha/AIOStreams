@@ -993,7 +993,7 @@ class NativePlayerController(
         private const val NEXT_EP_PREFETCH_LEAD_MS = 120_000L
         private const val SKIP_SNAP_MS = 1000.0
         private const val LOW_RAM_THRESHOLD_BYTES = 2_300_000_000L
-        private const val LOW_RAM_CACHE_MB = 24
+        private const val LOW_RAM_CACHE_MB = 16
         private val DEFAULT_PASSTHROUGH = listOf("ac3", "eac3", "dts", "dts-hd", "truehd")
     }
 }

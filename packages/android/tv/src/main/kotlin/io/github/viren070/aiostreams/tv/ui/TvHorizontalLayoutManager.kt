@@ -26,9 +26,8 @@ class TvHorizontalLayoutManager(
     private var horizontalFocusMove = false
 
     override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
-        val extra = (width / 2).coerceAtLeast(300)
-        extraLayoutSpace[0] = extra
-        extraLayoutSpace[1] = extra
+        extraLayoutSpace[0] = 220
+        extraLayoutSpace[1] = 220
     }
 
     override fun requestChildRectangleOnScreen(
@@ -112,8 +111,8 @@ class TvGridLayoutManager(
 ) : GridLayoutManager(context, spanCount) {
 
     override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
-        extraLayoutSpace[0] = 420
-        extraLayoutSpace[1] = 420
+        extraLayoutSpace[0] = 240
+        extraLayoutSpace[1] = 240
     }
 
     override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
@@ -176,8 +175,8 @@ class TvVerticalLayoutManager(
 ) : LinearLayoutManager(context, RecyclerView.VERTICAL, false) {
 
     override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
-        extraLayoutSpace[0] = 320
-        extraLayoutSpace[1] = 320
+        extraLayoutSpace[0] = 160
+        extraLayoutSpace[1] = 160
     }
 
     override fun onInterceptFocusSearch(focused: View, direction: Int): View? {

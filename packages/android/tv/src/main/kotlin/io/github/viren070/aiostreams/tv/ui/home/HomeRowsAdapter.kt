@@ -65,8 +65,6 @@ class HomeRowsAdapter(
         binding.rowCards.apply {
             layoutManager = TvHorizontalLayoutManager(parent.context, allowLeftEscapeAtStart = true).apply {
                 initialPrefetchItemCount = 6
-                // Return detached row cards to sharedCardPool and run onViewRecycled (Coil dispose).
-                recycleChildrenOnDetach = true
             }
             setRecycledViewPool(sharedCardPool)
             setHasFixedSize(true)
@@ -132,16 +130,13 @@ class HomeRowsAdapter(
             boundRow = row
             binding.rowTitle.text = row.title
             val listWithLoader = if (row.loadingMore) row.items + LOADING_SENTINEL else row.items
-            if (!sameRow || prev.items != row.items || prev.loadingMore != row.loadingMore) {
-                cardsAdapter.submitList(listWithLoader) {
-                    if (!sameRow && boundRow?.id == row.id && row.items.isNotEmpty()) {
-                        val saved = focusMemory.positionFor(row.id, row.items.size)
-                        if (saved > 0) {
-                            (binding.rowCards.layoutManager as? LinearLayoutManager)
-                                ?.scrollToPositionWithOffset(saved, 0)
-                        }
-                    }
-                }
+            if (!sameRow) {
+                cardsAdapter.replaceAll(listWithLoader)
+                val saved = if (row.items.isNotEmpty()) focusMemory.positionFor(row.id, row.items.size) else 0
+                (binding.rowCards.layoutManager as? LinearLayoutManager)
+                    ?.scrollToPositionWithOffset(saved, 0)
+            } else if (prev.items != row.items || prev.loadingMore != row.loadingMore) {
+                cardsAdapter.updateSameRow(listWithLoader)
             }
         }
     }
@@ -165,10 +160,57 @@ private class HomeCardsAdapter(
     private val onFocused: (position: Int, item: BaseItemDto) -> Unit,
     private val onClicked: (item: BaseItemDto) -> Unit,
     private val onMenu: (item: BaseItemDto) -> Unit,
-) : ListAdapter<BaseItemDto, RecyclerView.ViewHolder>(ItemDiff) {
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+    private var items: List<BaseItemDto> = emptyList()
+
+    override fun getItemCount(): Int = items.size
+
+    @android.annotation.SuppressLint("NotifyDataSetChanged")
+    fun replaceAll(newItems: List<BaseItemDto>) {
+        items = newItems
+        notifyDataSetChanged()
+    }
+
+    @android.annotation.SuppressLint("NotifyDataSetChanged")
+    fun updateSameRow(newItems: List<BaseItemDto>) {
+        val old = items
+        items = newItems
+        // Fast path: appending items or toggling the trailing loading sentinel without touching visible cards.
+        val commonPrefix = minOf(old.size, newItems.size)
+        var prefixMatches = true
+        for (i in 0 until commonPrefix) {
+            if (old[i] != newItems[i]) {
+                prefixMatches = false
+                break
+            }
+        }
+        when {
+            prefixMatches && newItems.size > old.size -> notifyItemRangeInserted(old.size, newItems.size - old.size)
+            prefixMatches && newItems.size < old.size -> notifyItemRangeRemoved(newItems.size, old.size - newItems.size)
+            // Loader replaced by appended items: old ended with LOADING_SENTINEL at old.lastIndex.
+            old.isNotEmpty() && old.last().id == LOADING_SENTINEL_ID && newItems.size >= old.size - 1 -> {
+                val base = old.size - 1
+                var baseMatches = true
+                for (i in 0 until base) {
+                    if (old[i] != newItems[i]) {
+                        baseMatches = false
+                        break
+                    }
+                }
+                if (baseMatches) {
+                    notifyItemRemoved(base)
+                    if (newItems.size > base) notifyItemRangeInserted(base, newItems.size - base)
+                } else {
+                    notifyDataSetChanged()
+                }
+            }
+            else -> notifyDataSetChanged()
+        }
+    }
 
     override fun getItemViewType(position: Int): Int = when {
-        getItem(position).id == LOADING_SENTINEL_ID -> TYPE_LOADING
+        items[position].id == LOADING_SENTINEL_ID -> TYPE_LOADING
         shape == HomeRowShape.WIDE -> TYPE_WIDE
         else -> TYPE_POSTER
     }
@@ -184,7 +226,7 @@ private class HomeCardsAdapter(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         if (holder is LoadingHolder) return
-        val item = getItem(position)
+        val item = items[position]
         when (holder) {
             is WideHolder -> holder.bind(item)
             is PosterHolder -> holder.bind(item)
@@ -382,10 +424,5 @@ private class HomeCardsAdapter(
             binding.cardPoster.dispose()
             binding.cardPoster.setImageDrawable(null)
         }
-    }
-
-    private object ItemDiff : DiffUtil.ItemCallback<BaseItemDto>() {
-        override fun areItemsTheSame(a: BaseItemDto, b: BaseItemDto): Boolean = a.id == b.id
-        override fun areContentsTheSame(a: BaseItemDto, b: BaseItemDto): Boolean = a == b
     }
 }

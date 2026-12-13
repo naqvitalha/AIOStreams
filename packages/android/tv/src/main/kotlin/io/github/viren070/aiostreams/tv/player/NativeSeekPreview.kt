@@ -1,5 +1,6 @@
 package io.github.viren070.aiostreams.tv.player
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -27,6 +28,12 @@ class NativeSeekPreview(
     private val onFrame: (bitmap: Bitmap, positionMs: Long) -> Unit,
 ) {
     private val appContext = context.applicationContext
+    private val isLowRamDevice: Boolean = run {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(mi)
+        mi.totalMem in 1L..2_300_000_000L
+    }
     private val cacheDir = File(appContext.cacheDir, "tv_thumbnails")
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r ->
@@ -118,7 +125,9 @@ class NativeSeekPreview(
                     runCatching { Thumbnails.prepare(opened, playheadMs.coerceAtLeast(0L)) }
                     val schedule = buildPrefetchSchedule(durationMs, playheadMs, chapterTimesMs)
                     if (schedule.isNotEmpty()) {
-                        runCatching { Thumbnails.wantRow(opened, schedule, true) }
+                        // On <=2.3 GB Firestick, only index already-cached disk frames (fetch = false)
+                        // so background 4K software HEVC decoding never triggers lmkd SIGKILL.
+                        runCatching { Thumbnails.wantRow(opened, schedule, !isLowRamDevice) }
                     }
                 }
             }
