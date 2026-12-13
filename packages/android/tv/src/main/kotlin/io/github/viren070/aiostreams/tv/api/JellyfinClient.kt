@@ -427,6 +427,15 @@ class JellyfinClient(
         )
     }
 
+    suspend fun authorizeQuickConnect(code: String): Boolean {
+        val raw = requestRaw(
+            method = "POST",
+            path = "/QuickConnect/Authorize",
+            query = mapOf("code" to code.trim()),
+        )
+        return raw.trim().equals("true", ignoreCase = true)
+    }
+
     suspend fun mediaSegments(itemId: String): MediaSegmentQueryResult =
         request(
             method = "GET",

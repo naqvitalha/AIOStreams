@@ -88,8 +88,13 @@ class ApiCache(
     fun clearAll() {
         evictMemory()
         ioScope.launch {
-            runCatching { dir.deleteRecursively() }
+            clearAllBlocking()
         }
+    }
+
+    fun clearAllBlocking() {
+        evictMemory()
+        runCatching { dir.deleteRecursively() }
     }
 
     private fun fileFor(fullKey: String): File = File(dir, "${sha256Hex(fullKey)}.json")

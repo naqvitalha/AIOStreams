@@ -14,6 +14,7 @@ import io.github.viren070.aiostreams.tv.data.ApiCache
 import io.github.viren070.aiostreams.tv.data.LastVersionStore
 import io.github.viren070.aiostreams.tv.data.PendingStopStore
 import io.github.viren070.aiostreams.tv.data.RecentSearchesStore
+import io.github.viren070.aiostreams.tv.data.TvSettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,6 +44,7 @@ class TvApp : Application(), SingletonImageLoader.Factory {
     val pendingStopStore: PendingStopStore by lazy { PendingStopStore(this) }
     val apiCache: ApiCache by lazy { ApiCache(cacheDir, appScope) }
     val recentSearchesStore: RecentSearchesStore by lazy { RecentSearchesStore(this) }
+    val settingsStore: TvSettingsStore by lazy { TvSettingsStore(this) }
 
     /** Single shared HTTP client for API calls and artwork; created lazily on first use. */
     val httpClient: OkHttpClient by lazy {
@@ -91,6 +93,18 @@ class TvApp : Application(), SingletonImageLoader.Factory {
     fun clearImageMemoryCache() {
         createdImageLoader?.memoryCache?.clear()
         apiCache.evictMemory()
+    }
+
+    /** Clears Coil's memory & disk cache safely through its open DiskLruCache journal. */
+    fun clearImageDiskCacheBlocking() {
+        val loader = createdImageLoader
+        loader?.memoryCache?.clear()
+        val disk = loader?.diskCache
+        if (disk != null) {
+            runCatching { disk.clear() }
+        } else {
+            runCatching { File(cacheDir, "images").deleteRecursively() }
+        }
     }
 
     @Suppress("DEPRECATION") // API 30 Fire TV still dispatches TRIM_MEMORY_RUNNING_LOW under foreground memory pressure.

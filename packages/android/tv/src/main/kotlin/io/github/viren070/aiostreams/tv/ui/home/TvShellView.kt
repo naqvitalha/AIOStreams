@@ -1,6 +1,5 @@
 package io.github.viren070.aiostreams.tv.ui.home
 
-import android.app.AlertDialog
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -25,6 +24,7 @@ import io.github.viren070.aiostreams.tv.ui.browse.SearchScreenView
 import io.github.viren070.aiostreams.tv.ui.browse.TvVoiceSearch
 import io.github.viren070.aiostreams.tv.ui.details.ItemDetailsView
 import io.github.viren070.aiostreams.tv.ui.picker.StreamPickerView
+import io.github.viren070.aiostreams.tv.ui.settings.SettingsScreenView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,7 +50,6 @@ class TvShellView(
     private val collapsedWidthPx = (60 * context.resources.displayMetrics.density).toInt()
     private val expandedWidthPx = (196 * context.resources.displayMetrics.density).toInt()
     private var railExpanded = false
-    private var activeDialog: AlertDialog? = null
 
     val prefetchCache = StreamPrefetchCache(
         client = phase.client,
@@ -60,7 +59,7 @@ class TvShellView(
     val syncedQuickFiltersRaw: String? get() = phase.syncedPrefs["versionFilters"]
     val canRefreshVersions: Boolean get() = phase.info.hasFeature("refreshVersions") || !phase.info.stock
 
-    private enum class NavTab { HOME, SEARCH, DISCOVER, FAVOURITES }
+    private enum class NavTab { HOME, SEARCH, DISCOVER, FAVOURITES, SETTINGS }
 
     private val homeScreen: HomeScreenView
     private var activeTab: NavTab = NavTab.HOME
@@ -140,10 +139,10 @@ class TvShellView(
             if (phase.info.hasFeature("users")) {
                 session.openProfilePicker()
             } else {
-                openQuickAccountMenu()
+                switchTab(NavTab.SETTINGS)
             }
         }
-        binding.navSettings.setOnClickListener { openQuickAccountMenu() }
+        binding.navSettings.setOnClickListener { switchTab(NavTab.SETTINGS) }
     }
 
     /** Back cancels auto-play fetch -> closes Stream Picker -> pops Details -> jumps focus to TV rail. */
@@ -199,8 +198,6 @@ class TvShellView(
         autoPlayJob?.cancel()
         openItemJob?.cancel()
         binding.navRail.removeCallbacks(syncRailFocusRunnable)
-        activeDialog?.dismiss()
-        activeDialog = null
         closePicker(restoreFocus = false)
         detachActiveDetails()
         destroySecondaryTab()
@@ -213,8 +210,7 @@ class TvShellView(
 
     private fun handlePlayRequest(item: BaseItemDto, startMs: Long, forcePicker: Boolean) {
         autoPlayJob?.cancel()
-        val rawAutoPlay = phase.syncedPrefs["autoPlayFirst"]
-        val autoPlayFirst = rawAutoPlay == "1" || rawAutoPlay.equals("true", ignoreCase = true)
+        val autoPlayFirst = app.settingsStore.effectiveAutoPlayFirst(phase.syncedPrefs)
         val isLive = item.type == "TvChannel" || item.type == "Program"
         val remembered = app.lastVersionStore.get(item.id)
         val straightPlay = isLive || StreamSelection.shouldAutoPlay(autoPlayFirst, startMs, remembered, forcePicker)
@@ -461,6 +457,7 @@ class TvShellView(
         binding.navSearch.isSelected = tab == NavTab.SEARCH
         binding.navDiscover.isSelected = tab == NavTab.DISCOVER
         binding.navFavourites.isSelected = tab == NavTab.FAVOURITES
+        binding.navSettings.isSelected = tab == NavTab.SETTINGS
 
         destroySecondaryTab()
         if (tab == NavTab.HOME) {
@@ -507,6 +504,17 @@ class TvShellView(
                 )
                 f to f.binding.root
             }
+            NavTab.SETTINGS -> {
+                val st = SettingsScreenView(
+                    inflater = inflater,
+                    parent = binding.shellContent,
+                    phase = phase,
+                    session = session,
+                    prefetchCache = prefetchCache,
+                    parentScope = shellScope,
+                )
+                st to st.binding.root
+            }
             NavTab.HOME -> return
         }
         secondaryScreen = holder
@@ -522,6 +530,7 @@ class TvShellView(
             is SearchScreenView -> cur.destroy()
             is DiscoverScreenView -> cur.destroy()
             is FavouritesScreenView -> cur.destroy()
+            is SettingsScreenView -> cur.destroy()
         }
         secondaryScreen = null
     }
@@ -531,12 +540,14 @@ class TvShellView(
         NavTab.SEARCH -> binding.navSearch
         NavTab.DISCOVER -> binding.navDiscover
         NavTab.FAVOURITES -> binding.navFavourites
+        NavTab.SETTINGS -> binding.navSettings
     }
 
     private fun focusActiveTabContent(): Boolean = when (val cur = secondaryScreen) {
         is SearchScreenView -> cur.focusDefault()
         is DiscoverScreenView -> cur.focusDefault()
         is FavouritesScreenView -> cur.focusDefault()
+        is SettingsScreenView -> cur.focusDefault()
         else -> homeScreen.focusCurrentContent()
     }
 
@@ -555,22 +566,6 @@ class TvShellView(
         for ((view, labels) in navEntries) {
             view.text = if (expanded) labels.second else labels.first
         }
-    }
-
-    private fun openQuickAccountMenu() {
-        val actions = ArrayList<Pair<String, () -> Unit>>()
-        if (phase.info.hasFeature("users")) {
-            actions += "Switch Profile" to { session.openProfilePicker() }
-        }
-        actions += "Change Server" to { session.showServers() }
-        actions += "Sign Out (${phase.user.name})" to { session.signOut() }
-        val labels = actions.map { it.first }.toTypedArray()
-        activeDialog?.dismiss()
-        activeDialog = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("${phase.server.name} · ${phase.user.name}")
-            .setItems(labels) { _, which -> actions[which].second() }
-            .setOnDismissListener { activeDialog = null }
-            .show()
     }
 
     companion object {

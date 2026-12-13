@@ -46,6 +46,7 @@ import io.github.viren070.aiostreams.tv.data.PlaybackReporter
 import io.github.viren070.aiostreams.tv.data.PlayerLogic
 import io.github.viren070.aiostreams.tv.data.SkipPrompt
 import io.github.viren070.aiostreams.tv.data.StreamSelection
+import io.github.viren070.aiostreams.tv.data.TvSettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -136,7 +137,6 @@ class NativePlayerController(
     private val app = activity.applicationContext as TvApp
     private val appContext = app.applicationContext
     private val main = Handler(Looper.getMainLooper())
-    private val prefs by lazy { appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
     private val _uiState = MutableStateFlow(NativePlaybackState())
     val uiState: StateFlow<NativePlaybackState> = _uiState.asStateFlow()
@@ -221,14 +221,28 @@ class NativePlayerController(
         failedSourceIds.clear()
         reopenedAfterStart = false
         finishedEof = false
-        currentRequest = request
         app.lastVersionStore.put(request.item.id, StreamSelection.lastVersionOf(request.source))
 
-        engineChoice = prefs.getString(KEY_ENGINE, NativePlaybackState.ENGINE_AUTO)
-            ?.takeIf { it in setOf(NativePlaybackState.ENGINE_AUTO, NativePlaybackState.ENGINE_EXO, NativePlaybackState.ENGINE_MPV) }
-            ?: NativePlaybackState.ENGINE_AUTO
-        frameRates.enabled = prefs.getBoolean(KEY_FRAME_RATE, false)
-        playerSettings = playerSettings.copy(cacheMb = streamCacheMb)
+        val s = app.settingsStore
+        engineChoice = s.engine
+        frameRates.enabled = s.frameRateMatch
+        dolbyVision = s.dolbyVision
+        tunneling = s.tunneling
+        sound = Sound(
+            dialogueBoost = s.dialogueBoost,
+            nightMode = s.nightMode,
+            ac3Encode = false,
+        )
+        val passthroughList = if (s.passthroughMode == TvSettingsStore.PASSTHROUGH_OFF) {
+            emptyList()
+        } else {
+            DEFAULT_PASSTHROUGH
+        }
+        playerSettings = playerSettings.copy(
+            passthrough = passthroughList,
+            passthroughAuto = s.passthroughMode == TvSettingsStore.PASSTHROUGH_AUTO,
+            cacheMb = streamCacheMb,
+        )
 
         ensureHardwareHooks()
         val initialEngine = preferredEngine()
@@ -401,7 +415,7 @@ class NativePlayerController(
     ) {
         val gen = loadGen.incrementAndGet()
         val prevState = _uiState.value
-        val sameItem = currentRequest?.item?.id == req.item.id
+        val sameItem = prevState.active && currentRequest?.item?.id == req.item.id
         resolveJob?.cancel()
         extrasJob?.cancel()
         stopReporterOnly()
@@ -417,7 +431,7 @@ class NativePlayerController(
         val subtitle = req.item.episodeSubtitle.orEmpty()
         val preservedSpeed = if (sameItem) prevState.speed else 1.0
         val preservedFit = if (sameItem) prevState.fit else Fit.FIT
-        val preservedSubScale = if (sameItem) prevState.subtitleScale else 1.0
+        val preservedSubScale = if (sameItem) prevState.subtitleScale else app.settingsStore.subtitleScale
         val preservedSubDelay = if (sameItem) prevState.subtitleDelayMs else 0.0
         _uiState.value = NativePlaybackState(
             active = true,
@@ -975,9 +989,6 @@ class NativePlayerController(
 
     companion object {
         private const val TAG = "tv-player"
-        private const val PREFS_NAME = "aiostreams_tv_playback"
-        private const val KEY_ENGINE = "engine"
-        private const val KEY_FRAME_RATE = "frame_rate_match"
         private const val STALL_TIMEOUT_MS = 15_000L
         private const val EARLY_EOF_THRESHOLD_MS = 30_000L
         private const val NEXT_EP_PREFETCH_LEAD_MS = 120_000L
