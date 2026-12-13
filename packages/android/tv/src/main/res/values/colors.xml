@@ -9,4 +9,5 @@
     <color name="tv_error">#F87171</color>
     <color name="tv_focus_ring">#FFFFFF</color>
     <color name="tv_border_subtle">#1FFFFFFF</color>
+    <color name="ic_launcher_background">#5A5A5A</color>
 </resources>

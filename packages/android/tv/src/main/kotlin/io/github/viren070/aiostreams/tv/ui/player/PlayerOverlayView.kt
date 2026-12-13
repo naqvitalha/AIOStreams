@@ -232,10 +232,15 @@ class PlayerOverlayView(
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                    if (scrubbing) {
-                        if (isDown) commitScrub()
-                        return true
+                    if (isDown) {
+                        if (scrubbing) {
+                            commitScrub()
+                            if (lastState.paused) controller.setPaused(false)
+                        } else {
+                            controller.togglePause()
+                        }
                     }
+                    return true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
                     if (scrubbing && isDown) {
@@ -279,6 +284,13 @@ class PlayerOverlayView(
                 else -> false
             }
         } else {
+            if ((code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) && lastState.paused) {
+                val focused = binding.root.findFocus()
+                if (focused == null || focused === binding.playerOverlayRoot || focused === binding.playerProgress) {
+                    controller.setPaused(false)
+                    return true
+                }
+            }
             scheduleAutoHide()
             return false
         }
@@ -383,8 +395,6 @@ class PlayerOverlayView(
             }
             binding.playerBtnSpeedFit.text = "$speedLabel · $fitLabel"
         }
-        val showChapters = state.chapters.isNotEmpty()
-        if (binding.playerBtnChapters.isVisible != showChapters) binding.playerBtnChapters.isVisible = showChapters
         val showEpisodes = state.seasonEpisodes.size > 1 ||
             (controller.currentLaunch?.item?.type == "Episode" && state.seasonEpisodes.isEmpty())
         if (binding.playerBtnEpisodes.isVisible != showEpisodes) binding.playerBtnEpisodes.isVisible = showEpisodes
@@ -786,7 +796,10 @@ class PlayerOverlayView(
 
     private fun openChaptersDialog() {
         val chapters = lastState.chapters
-        if (chapters.isEmpty()) return
+        if (chapters.isEmpty()) {
+            showListDialog("Chapters", listOf("No chapters available"), -1) {}
+            return
+        }
         val curMs = lastState.positionMs
         val currentIdx = chapters.indexOfLast { it.startMs <= curMs }
         val labels = chapters.mapIndexed { idx, ch ->
