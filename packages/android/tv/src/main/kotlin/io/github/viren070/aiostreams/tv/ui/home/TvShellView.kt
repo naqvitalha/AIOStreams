@@ -1,5 +1,8 @@
 package io.github.viren070.aiostreams.tv.ui.home
 
+import android.app.Activity
+import android.content.ContextWrapper
+import android.os.Process
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -110,6 +113,7 @@ class TvShellView(
             binding.navFavourites to ("♥" to "♥   Favourites"),
             binding.navProfile to (initial to "$initial   ${phase.user.name}"),
             binding.navSettings to ("⚙" to "⚙   Settings"),
+            binding.navExit to ("✕" to "✕   Exit"),
         )
         binding.navHome.isSelected = true
         updateRailLabels(expanded = false)
@@ -143,6 +147,16 @@ class TvShellView(
             }
         }
         binding.navSettings.setOnClickListener { switchTab(NavTab.SETTINGS) }
+        binding.navExit.setOnClickListener { killApp() }
+    }
+
+    private fun killApp() {
+        var ctx = context
+        while (ctx is ContextWrapper && ctx !is Activity) {
+            ctx = ctx.baseContext
+        }
+        (ctx as? Activity)?.finishAndRemoveTask()
+        Process.killProcess(Process.myPid())
     }
 
     /** Back cancels auto-play fetch -> closes Stream Picker -> pops Details -> jumps focus to TV rail. */
