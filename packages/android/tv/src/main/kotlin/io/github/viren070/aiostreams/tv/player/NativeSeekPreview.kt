@@ -47,6 +47,12 @@ class NativeSeekPreview(
 
     // Accessed only on worker thread:
     private var handle: Long = 0L
+    private var openedUrl: String? = null
+    private var openedHeaders: Array<String> = emptyArray()
+    private var openedPlayheadMs: Long = 0L
+    private var openedDurationMs: Long = 0L
+    private var openedBuffering: Boolean = false
+    private var openedChapters: LongArray = LongArray(0)
     private var lastShownFile: String? = null
     private var lastWantUptimeMs: Long = 0L
     private val tempStorage = ByteArray(16 * 1024)
@@ -58,17 +64,32 @@ class NativeSeekPreview(
     @Volatile private var lastShownMs: Long = -1L
     @Volatile private var released = false
 
+    private val idleCloseRunnable = Runnable {
+        if (!isLowRamDevice) return@Runnable
+        val gen = openGen.get()
+        postWorker {
+            if (released || openGen.get() != gen) return@postWorker
+            // Free Rust's FFmpeg 4K HEVC decoder (~60-80 MB native RAM) once user stops scrubbing;
+            // cached JPEGs on disk and cachedFrames TreeMap remain intact.
+            closeHandleOnWorker()
+        }
+    }
+
     private val trailingWantRunnable = Runnable {
         val gen = openGen.get()
         val target = latestTargetMs.get()
         if (target < 0L) return@Runnable
         postWorker {
             if (released || openGen.get() != gen) return@postWorker
-            val h = handle
+            val h = ensureHandleOnWorker(gen)
             if (h != 0L) {
                 lastWantUptimeMs = SystemClock.uptimeMillis()
                 runCatching { Thumbnails.want(h, target, lastShownMs) }
             }
+        }
+        if (isLowRamDevice) {
+            main.removeCallbacks(idleCloseRunnable)
+            main.postDelayed(idleCloseRunnable, IDLE_CLOSE_MS)
         }
     }
 
@@ -91,47 +112,62 @@ class NativeSeekPreview(
             if (released || openGen.get() != gen) return@postWorker
             closeHandleOnWorker()
             lastShownFile = null
-            if (!cacheDir.exists()) cacheDir.mkdirs()
-            val roots = cachedCaPem ?: runCatching { MpvEngine.trustedRoots(appContext).toByteArray() }
-                .getOrNull()?.also { cachedCaPem = it }
-            val opened = runCatching {
-                Thumbnails.open(url, flatHeaders, roots, cacheDir.path, buffering) { kind, _, posMs, src, err ->
-                    if (err != null) {
-                        AppLog.i(TAG, "seek preview unavailable: $err")
-                        return@open
-                    }
-                    if (src == null || released || openGen.get() != gen) return@open
-                    val file = resolveThumbFile(src) ?: return@open
-                    synchronized(cacheLock) { cachedFrames[posMs] = file }
-                    if (kind == Thumbnails.KIND_SEEK) {
-                        decodeAndDeliver(gen, file, posMs)
-                    } else {
-                        // If user is currently scrubbing near this freshly prefetched frame, show it immediately.
-                        val want = latestTargetMs.get()
-                        if (want >= 0L && kotlin.math.abs(posMs - want) <= 90_000L && lastShownFile == null) {
-                            decodeAndDeliver(gen, file, posMs)
-                        }
-                    }
-                }
-            }.onFailure {
-                AppLog.w(TAG, "failed to open seek preview: ${it.message}")
-            }.getOrDefault(0L)
+            openedUrl = url
+            openedHeaders = flatHeaders
+            openedPlayheadMs = playheadMs.coerceAtLeast(0L)
+            openedDurationMs = durationMs
+            openedBuffering = buffering
+            openedChapters = chapterTimesMs
+            // On <=2.3 GB Firestick, defer opening Rust's FFmpeg handle until the user actually scrubs
+            // so watching a movie uses 0 MB of thumbnail decoder RAM.
+            if (!isLowRamDevice) {
+                ensureHandleOnWorker(gen)
+            }
+        }
+    }
 
-            if (opened != 0L) {
-                if (released || openGen.get() != gen) {
-                    runCatching { Thumbnails.close(opened) }
+    private fun ensureHandleOnWorker(gen: Long): Long {
+        if (handle != 0L) return handle
+        val url = openedUrl ?: return 0L
+        if (released || openGen.get() != gen) return 0L
+        if (!cacheDir.exists()) cacheDir.mkdirs()
+        val roots = cachedCaPem ?: runCatching { MpvEngine.trustedRoots(appContext).toByteArray() }
+            .getOrNull()?.also { cachedCaPem = it }
+        val opened = runCatching {
+            Thumbnails.open(url, openedHeaders, roots, cacheDir.path, openedBuffering) { kind, _, posMs, src, err ->
+                if (err != null) {
+                    AppLog.i(TAG, "seek preview unavailable: $err")
+                    return@open
+                }
+                if (src == null || released || openGen.get() != gen) return@open
+                val file = resolveThumbFile(src) ?: return@open
+                synchronized(cacheLock) { cachedFrames[posMs] = file }
+                if (kind == Thumbnails.KIND_SEEK) {
+                    decodeAndDeliver(gen, file, posMs)
                 } else {
-                    handle = opened
-                    runCatching { Thumbnails.prepare(opened, playheadMs.coerceAtLeast(0L)) }
-                    val schedule = buildPrefetchSchedule(durationMs, playheadMs, chapterTimesMs)
-                    if (schedule.isNotEmpty()) {
-                        // On <=2.3 GB Firestick, only index already-cached disk frames (fetch = false)
-                        // so background 4K software HEVC decoding never triggers lmkd SIGKILL.
-                        runCatching { Thumbnails.wantRow(opened, schedule, !isLowRamDevice) }
+                    val want = latestTargetMs.get()
+                    if (want >= 0L && kotlin.math.abs(posMs - want) <= 90_000L && lastShownFile == null) {
+                        decodeAndDeliver(gen, file, posMs)
                     }
                 }
             }
+        }.onFailure {
+            AppLog.w(TAG, "failed to open seek preview: ${it.message}")
+        }.getOrDefault(0L)
+
+        if (opened != 0L) {
+            if (released || openGen.get() != gen) {
+                runCatching { Thumbnails.close(opened) }
+                return 0L
+            }
+            handle = opened
+            runCatching { Thumbnails.prepare(opened, openedPlayheadMs) }
+            val schedule = buildPrefetchSchedule(openedDurationMs, openedPlayheadMs, openedChapters)
+            if (schedule.isNotEmpty()) {
+                runCatching { Thumbnails.wantRow(opened, schedule, !isLowRamDevice) }
+            }
         }
+        return handle
     }
 
     /**
@@ -151,11 +187,12 @@ class NativeSeekPreview(
         }
 
         // 2. Throttled live keyframe fetch so in-flight decodes complete while holding, plus trailing final fetch.
+        main.removeCallbacks(idleCloseRunnable)
         main.removeCallbacks(trailingWantRunnable)
         main.postDelayed(trailingWantRunnable, TRAILING_WANT_MS)
         postWorker {
             if (released || openGen.get() != gen) return@postWorker
-            val h = handle
+            val h = ensureHandleOnWorker(gen)
             if (h == 0L) return@postWorker
             val now = SystemClock.uptimeMillis()
             if (now - lastWantUptimeMs >= LIVE_WANT_THROTTLE_MS) {
@@ -316,6 +353,7 @@ class NativeSeekPreview(
         const val MAX_CACHE_BYTES = 25L * 1024L * 1024L
         const val LIVE_WANT_THROTTLE_MS = 180L
         const val TRAILING_WANT_MS = 140L
+        const val IDLE_CLOSE_MS = 8_000L
         const val MAX_NEAREST_GAP_MS = 180_000L
         val THUMBNAIL_PATH = Regex("^/thumbnail/([0-9a-f]{16})/([0-9]+)\\.jpg$")
 
