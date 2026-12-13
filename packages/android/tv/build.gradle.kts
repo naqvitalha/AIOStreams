@@ -70,6 +70,7 @@ dependencies {
     implementation(libs.androidx.core)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.recyclerview)
+    implementation(libs.androidx.tvprovider)
     implementation(libs.coil)
     implementation(libs.coil.network.okhttp)
     implementation(libs.kotlinx.coroutines.android)

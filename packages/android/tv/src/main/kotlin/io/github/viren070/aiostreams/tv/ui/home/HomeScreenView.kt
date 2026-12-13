@@ -39,6 +39,7 @@ class HomeScreenView(
     parentScope: CoroutineScope,
     private val isRailFocused: () -> Boolean,
     private val onOpenItem: (BaseItemDto) -> Unit,
+    private val onContinueUpdated: (List<BaseItemDto>) -> Unit = {},
 ) {
     val binding = ViewHomeBinding.inflate(inflater, parent, false)
     private val context: Context = parent.context
@@ -333,6 +334,10 @@ class HomeScreenView(
 
     private fun publishRows() {
         val visible = rows.filter { it.items.isNotEmpty() }
+        if (rows.isNotEmpty()) {
+            val watchNextItems = visible.filter { it.id == "resume" || it.id == "next-up" }.flatMap { it.items }
+            onContinueUpdated(watchNextItems)
+        }
         val anyPending = rows.any { !it.loadedOnce }
         binding.homeEmpty.visibility = if (visible.isEmpty() && !anyPending) View.VISIBLE else View.GONE
         adapter.submitList(visible) {

@@ -434,6 +434,99 @@ class JellyfinClient(
             deserializer = MediaSegmentQueryResult.serializer(),
         )
 
+    suspend fun searchItems(
+        userId: String,
+        query: String,
+        includeItemTypes: String = "Movie,Series",
+        limit: Int = 36,
+    ): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/Items",
+            query = mapOf(
+                "userId" to userId,
+                "SearchTerm" to query,
+                "IncludeItemTypes" to includeItemTypes,
+                "Recursive" to "true",
+                "Limit" to limit.toString(),
+                "EnableTotalRecordCount" to "true",
+            ),
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
+    suspend fun genres(
+        userId: String,
+        parentId: String? = null,
+        includeItemTypes: String? = null,
+    ): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/Genres",
+            query = buildMap {
+                put("userId", userId)
+                if (!parentId.isNullOrBlank()) put("ParentId", parentId)
+                if (!includeItemTypes.isNullOrBlank()) put("IncludeItemTypes", includeItemTypes)
+                put("SortBy", "SortName")
+                put("SortOrder", "Ascending")
+            },
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
+    suspend fun discoverItems(
+        userId: String,
+        parentId: String?,
+        includeItemTypes: String?,
+        genreId: String? = null,
+        watchedFilter: String? = null,
+        sortBy: String? = null,
+        descending: Boolean = false,
+        startIndex: Int = 0,
+        limit: Int = 30,
+    ): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/Items",
+            query = buildMap {
+                put("userId", userId)
+                if (!parentId.isNullOrBlank()) put("ParentId", parentId)
+                if (!includeItemTypes.isNullOrBlank()) put("IncludeItemTypes", includeItemTypes)
+                if (!genreId.isNullOrBlank()) put("GenreIds", genreId)
+                if (!watchedFilter.isNullOrBlank()) put("Filters", watchedFilter)
+                put("Recursive", "true")
+                put("StartIndex", startIndex.toString())
+                put("Limit", limit.toString())
+                put("EnableTotalRecordCount", "true")
+                if (!sortBy.isNullOrBlank()) {
+                    put("SortBy", sortBy)
+                    put("SortOrder", if (descending) "Descending" else "Ascending")
+                }
+            },
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
+    suspend fun favoriteItems(
+        userId: String,
+        includeItemTypes: String = "Movie,Series",
+        startIndex: Int = 0,
+        limit: Int = 48,
+    ): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/Items",
+            query = mapOf(
+                "userId" to userId,
+                "Filters" to "IsFavorite",
+                "IncludeItemTypes" to includeItemTypes,
+                "Recursive" to "true",
+                "SortBy" to "DateCreated,SortName",
+                "SortOrder" to "Descending",
+                "StartIndex" to startIndex.toString(),
+                "Limit" to limit.toString(),
+                "EnableTotalRecordCount" to "true",
+            ),
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
     private suspend fun <Res> request(
         method: String,
         path: String,

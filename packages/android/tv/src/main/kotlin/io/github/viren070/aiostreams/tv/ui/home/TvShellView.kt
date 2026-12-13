@@ -19,6 +19,10 @@ import io.github.viren070.aiostreams.tv.data.StreamPrefetchCache
 import io.github.viren070.aiostreams.tv.data.StreamSelection
 import io.github.viren070.aiostreams.tv.databinding.ViewTvShellBinding
 import io.github.viren070.aiostreams.tv.player.PlaybackLaunchRequest
+import io.github.viren070.aiostreams.tv.ui.browse.DiscoverScreenView
+import io.github.viren070.aiostreams.tv.ui.browse.FavouritesScreenView
+import io.github.viren070.aiostreams.tv.ui.browse.SearchScreenView
+import io.github.viren070.aiostreams.tv.ui.browse.TvVoiceSearch
 import io.github.viren070.aiostreams.tv.ui.details.ItemDetailsView
 import io.github.viren070.aiostreams.tv.ui.picker.StreamPickerView
 import kotlinx.coroutines.CoroutineScope
@@ -34,7 +38,9 @@ class TvShellView(
     parent: ViewGroup,
     val phase: SessionPhase.Ready,
     private val session: SessionManager,
+    private val voiceSearch: TvVoiceSearch,
     parentScope: CoroutineScope,
+    private val onPublishWatchNext: (List<BaseItemDto>) -> Unit,
     private val onStartPlayback: (PlaybackLaunchRequest) -> Unit,
 ) {
     val binding = ViewTvShellBinding.inflate(inflater, parent, false)
@@ -54,7 +60,12 @@ class TvShellView(
     val syncedQuickFiltersRaw: String? get() = phase.syncedPrefs["versionFilters"]
     val canRefreshVersions: Boolean get() = phase.info.hasFeature("refreshVersions") || !phase.info.stock
 
+    private enum class NavTab { HOME, SEARCH, DISCOVER, FAVOURITES }
+
     private val homeScreen: HomeScreenView
+    private var activeTab: NavTab = NavTab.HOME
+    private var secondaryScreen: Any? = null
+    private var secondaryRootView: View? = null
 
     /** Lightweight DTO backstack: keeps at most ONE live ItemDetailsView mounted to protect 1.63 GB RAM. */
     private val detailsHistory = ArrayList<BaseItemDto>()
@@ -64,6 +75,7 @@ class TvShellView(
     private var activePicker: StreamPickerView? = null
     private var pickerReturnFocus: WeakReference<View>? = null
     private var autoPlayJob: Job? = null
+    private var openItemJob: Job? = null
 
     private val navEntries: List<Pair<TextView, Pair<String, String>>>
     private val syncRailFocusRunnable = Runnable {
@@ -85,8 +97,9 @@ class TvShellView(
             parent = binding.shellContent,
             repo = repo,
             parentScope = shellScope,
-            isRailFocused = { binding.navRail.hasFocus() || activeDetails != null || activePicker != null },
+            isRailFocused = { binding.navRail.hasFocus() || activeDetails != null || activePicker != null || activeTab != NavTab.HOME },
             onOpenItem = ::openDetails,
+            onContinueUpdated = onPublishWatchNext,
         )
         binding.shellContent.addView(homeScreen.binding.root)
 
@@ -108,7 +121,7 @@ class TvShellView(
         }
         val dpadRightToContent = View.OnKeyListener { _, keyCode, event ->
             if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && event.action == KeyEvent.ACTION_DOWN) {
-                homeScreen.focusCurrentContent()
+                focusActiveTabContent()
                 true
             } else {
                 false
@@ -119,20 +132,10 @@ class TvShellView(
             view.setOnKeyListener(dpadRightToContent)
         }
 
-        binding.navHome.setOnClickListener {
-            closePicker()
-            closeAllDetails()
-            homeScreen.focusCurrentContent()
-        }
-        binding.navSearch.setOnClickListener {
-            Toast.makeText(context, "Search arrives in Checkpoint 6", Toast.LENGTH_SHORT).show()
-        }
-        binding.navDiscover.setOnClickListener {
-            Toast.makeText(context, "Discover arrives in Checkpoint 6", Toast.LENGTH_SHORT).show()
-        }
-        binding.navFavourites.setOnClickListener {
-            Toast.makeText(context, "Favourites arrives in Checkpoint 6", Toast.LENGTH_SHORT).show()
-        }
+        binding.navHome.setOnClickListener { switchTab(NavTab.HOME) }
+        binding.navSearch.setOnClickListener { switchTab(NavTab.SEARCH) }
+        binding.navDiscover.setOnClickListener { switchTab(NavTab.DISCOVER) }
+        binding.navFavourites.setOnClickListener { switchTab(NavTab.FAVOURITES) }
         binding.navProfile.setOnClickListener {
             if (phase.info.hasFeature("users")) {
                 session.openProfilePicker()
@@ -155,11 +158,29 @@ class TvShellView(
             popTopDetails()
             return true
         }
+        if ((secondaryScreen as? SearchScreenView)?.handleBack() == true) {
+            return true
+        }
         if (!binding.navRail.hasFocus()) {
-            binding.navHome.requestFocus()
+            activeNavView().requestFocus()
+            return true
+        }
+        if (activeTab != NavTab.HOME) {
+            switchTab(NavTab.HOME)
             return true
         }
         return false
+    }
+
+    fun openItemById(itemId: String) {
+        if (itemId.isBlank()) return
+        openItemJob?.cancel()
+        openItemJob = shellScope.launch {
+            val item = suspendRunCatching { phase.client.itemDetails(phase.user.id, itemId) }.getOrNull()
+            if (item != null) {
+                openDetails(item)
+            }
+        }
     }
 
     fun onPlaybackStopped(itemId: String, positionMs: Long, durationMs: Long, finished: Boolean) {
@@ -171,16 +192,18 @@ class TvShellView(
         val saved = pickerReturnFocus?.get()?.takeIf { it.isAttachedToWindow }
         pickerReturnFocus = null
         if (saved?.requestFocus() == true) return
-        activeDetails?.focusDefault() ?: homeScreen.focusCurrentContent()
+        activeDetails?.focusDefault() ?: focusActiveTabContent()
     }
 
     fun destroy() {
         autoPlayJob?.cancel()
+        openItemJob?.cancel()
         binding.navRail.removeCallbacks(syncRailFocusRunnable)
         activeDialog?.dismiss()
         activeDialog = null
         closePicker(restoreFocus = false)
         detachActiveDetails()
+        destroySecondaryTab()
         detailsHistory.clear()
         homeReturnFocus = null
         prefetchCache.clear()
@@ -268,7 +291,7 @@ class TvShellView(
         val saved = pickerReturnFocus?.get()?.takeIf { it.isAttachedToWindow }
         pickerReturnFocus = null
         if (restoreFocus && saved?.requestFocus() != true) {
-            activeDetails?.focusDefault() ?: homeScreen.focusCurrentContent()
+            activeDetails?.focusDefault() ?: focusActiveTabContent()
         }
     }
 
@@ -356,7 +379,7 @@ class TvShellView(
         closePicker(restoreFocus = false)
         if (activeDetails == null) {
             homeReturnFocus = WeakReference(binding.shellRoot.findFocus())
-            homeScreen.binding.root.visibility = View.GONE
+            binding.shellContent.visibility = View.GONE
             binding.navRail.visibility = View.GONE
             binding.railScrim.visibility = View.INVISIBLE
         } else {
@@ -383,6 +406,7 @@ class TvShellView(
             onOpenItem = ::openDetails,
             onWatchStateChanged = { itemId, played, isFav ->
                 homeScreen.applyWatchStateChange(itemId, played, isFav)
+                if (isFav != null) (secondaryScreen as? FavouritesScreenView)?.refresh()
             },
         )
         activeDetails = details
@@ -407,12 +431,12 @@ class TvShellView(
         if (previous != null) {
             mountDetails(previous)
         } else {
-            homeScreen.binding.root.visibility = View.VISIBLE
+            binding.shellContent.visibility = View.VISIBLE
             binding.navRail.visibility = View.VISIBLE
             val saved = homeReturnFocus?.get()?.takeIf { it.isAttachedToWindow }
             homeReturnFocus = null
             if (saved?.requestFocus() != true) {
-                homeScreen.focusCurrentContent()
+                focusActiveTabContent()
             }
         }
     }
@@ -421,8 +445,99 @@ class TvShellView(
         detachActiveDetails()
         detailsHistory.clear()
         homeReturnFocus = null
-        homeScreen.binding.root.visibility = View.VISIBLE
+        binding.shellContent.visibility = View.VISIBLE
         binding.navRail.visibility = View.VISIBLE
+    }
+
+    private fun switchTab(tab: NavTab) {
+        closePicker(restoreFocus = false)
+        closeAllDetails()
+        if (activeTab == tab && (tab == NavTab.HOME || secondaryScreen != null)) {
+            focusActiveTabContent()
+            return
+        }
+        activeTab = tab
+        binding.navHome.isSelected = tab == NavTab.HOME
+        binding.navSearch.isSelected = tab == NavTab.SEARCH
+        binding.navDiscover.isSelected = tab == NavTab.DISCOVER
+        binding.navFavourites.isSelected = tab == NavTab.FAVOURITES
+
+        destroySecondaryTab()
+        if (tab == NavTab.HOME) {
+            homeScreen.binding.root.visibility = View.VISIBLE
+            homeScreen.focusCurrentContent()
+            return
+        }
+        homeScreen.binding.root.visibility = View.GONE
+        val (holder, rootView) = when (tab) {
+            NavTab.SEARCH -> {
+                val s = SearchScreenView(
+                    inflater = inflater,
+                    parent = binding.shellContent,
+                    client = phase.client,
+                    userId = phase.user.id,
+                    voiceSearch = voiceSearch,
+                    parentScope = shellScope,
+                    onOpenItem = ::openDetails,
+                )
+                s to s.binding.root
+            }
+            NavTab.DISCOVER -> {
+                val d = DiscoverScreenView(
+                    inflater = inflater,
+                    parent = binding.shellContent,
+                    client = phase.client,
+                    info = phase.info,
+                    userId = phase.user.id,
+                    apiCache = app.apiCache,
+                    parentScope = shellScope,
+                    onOpenItem = ::openDetails,
+                )
+                d to d.binding.root
+            }
+            NavTab.FAVOURITES -> {
+                val f = FavouritesScreenView(
+                    inflater = inflater,
+                    parent = binding.shellContent,
+                    client = phase.client,
+                    userId = phase.user.id,
+                    apiCache = app.apiCache,
+                    parentScope = shellScope,
+                    onOpenItem = ::openDetails,
+                )
+                f to f.binding.root
+            }
+            NavTab.HOME -> return
+        }
+        secondaryScreen = holder
+        secondaryRootView = rootView
+        binding.shellContent.addView(rootView)
+        rootView.post { focusActiveTabContent() }
+    }
+
+    private fun destroySecondaryTab() {
+        secondaryRootView?.let { binding.shellContent.removeView(it) }
+        secondaryRootView = null
+        when (val cur = secondaryScreen) {
+            is SearchScreenView -> cur.destroy()
+            is DiscoverScreenView -> cur.destroy()
+            is FavouritesScreenView -> cur.destroy()
+        }
+        secondaryScreen = null
+    }
+
+    private fun activeNavView(): TextView = when (activeTab) {
+        NavTab.HOME -> binding.navHome
+        NavTab.SEARCH -> binding.navSearch
+        NavTab.DISCOVER -> binding.navDiscover
+        NavTab.FAVOURITES -> binding.navFavourites
+    }
+
+    private fun focusActiveTabContent(): Boolean = when (val cur = secondaryScreen) {
+        is SearchScreenView -> cur.focusDefault()
+        is DiscoverScreenView -> cur.focusDefault()
+        is FavouritesScreenView -> cur.focusDefault()
+        else -> homeScreen.focusCurrentContent()
     }
 
     private fun setRailExpanded(expanded: Boolean) {

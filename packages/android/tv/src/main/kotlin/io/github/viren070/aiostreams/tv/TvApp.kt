@@ -13,6 +13,7 @@ import io.github.viren070.aiostreams.logs.AppLog
 import io.github.viren070.aiostreams.tv.data.ApiCache
 import io.github.viren070.aiostreams.tv.data.LastVersionStore
 import io.github.viren070.aiostreams.tv.data.PendingStopStore
+import io.github.viren070.aiostreams.tv.data.RecentSearchesStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +42,7 @@ class TvApp : Application(), SingletonImageLoader.Factory {
     val lastVersionStore: LastVersionStore by lazy { LastVersionStore(this, appScope) }
     val pendingStopStore: PendingStopStore by lazy { PendingStopStore(this) }
     val apiCache: ApiCache by lazy { ApiCache(cacheDir, appScope) }
+    val recentSearchesStore: RecentSearchesStore by lazy { RecentSearchesStore(this) }
 
     /** Single shared HTTP client for API calls and artwork; created lazily on first use. */
     val httpClient: OkHttpClient by lazy {

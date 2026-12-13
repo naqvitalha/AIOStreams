@@ -1,5 +1,6 @@
 package io.github.viren070.aiostreams.tv
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -10,6 +11,7 @@ import androidx.activity.OnBackPressedCallback
 import io.github.viren070.aiostreams.tv.data.SessionManager
 import io.github.viren070.aiostreams.tv.data.SessionPhase
 import io.github.viren070.aiostreams.tv.data.SessionStore
+import io.github.viren070.aiostreams.tv.data.TvWatchNext
 import io.github.viren070.aiostreams.tv.databinding.ActivityTvMainBinding
 import io.github.viren070.aiostreams.tv.player.NativePlayerController
 import io.github.viren070.aiostreams.tv.player.PlaybackLaunchRequest
@@ -18,6 +20,7 @@ import io.github.viren070.aiostreams.tv.ui.auth.ProfilesView
 import io.github.viren070.aiostreams.tv.ui.auth.ServersView
 import io.github.viren070.aiostreams.tv.ui.auth.SignInView
 import io.github.viren070.aiostreams.tv.ui.auth.UnreachableView
+import io.github.viren070.aiostreams.tv.ui.browse.TvVoiceSearch
 import io.github.viren070.aiostreams.tv.ui.home.TvShellView
 import io.github.viren070.aiostreams.tv.ui.picker.StreamPickerView
 import io.github.viren070.aiostreams.tv.ui.player.PlayerOverlayView
@@ -34,10 +37,13 @@ class TvMainActivity : ComponentActivity() {
     private lateinit var uiScope: CoroutineScope
     private lateinit var session: SessionManager
     private lateinit var playerController: NativePlayerController
+    private lateinit var voiceSearch: TvVoiceSearch
+    private lateinit var watchNext: TvWatchNext
 
     private var activeScreen: Any? = null
     private var readySessionKey: String? = null
     private var lastBackPressMs = 0L
+    private var pendingOpenItemId: String? = null
 
     private var playerOverlay: PlayerOverlayView? = null
     private var playerStreamPicker: StreamPickerView? = null
@@ -52,11 +58,14 @@ class TvMainActivity : ComponentActivity() {
 
         uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val app = application as TvApp
+        voiceSearch = TvVoiceSearch(this)
+        watchNext = TvWatchNext(applicationContext)
         playerController = NativePlayerController(
             activity = this,
             videoStage = binding.videoStage,
             scope = uiScope,
         )
+        if (savedInstanceState == null) handleIncomingIntent(intent)
         session = SessionManager(
             http = app.httpClient,
             store = SessionStore(applicationContext),
@@ -134,13 +143,36 @@ class TvMainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
     override fun onDestroy() {
         teardownPlayerOverlay()
         playerController.release()
+        voiceSearch.release()
+        watchNext.release()
         (activeScreen as? TvShellView)?.destroy()
         session.destroy()
         uiScope.cancel()
         super.onDestroy()
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val fromUri = intent?.data?.takeIf { it.scheme == "aiostreams-tv" && it.host == "item" }
+            ?.lastPathSegment?.takeIf { it.isNotBlank() }
+        val itemId = (fromUri ?: intent?.getStringExtra(TvWatchNext.EXTRA_OPEN_ITEM_ID))
+            ?.takeIf { it.isNotBlank() } ?: return
+        if (playerController.isActive || playerOverlay != null) {
+            playerController.stop(notifyStopped = true)
+        }
+        val shell = activeScreen as? TvShellView
+        if (shell != null) {
+            shell.openItemById(itemId)
+        } else {
+            pendingOpenItemId = itemId
+        }
     }
 
     private fun startPlayback(request: PlaybackLaunchRequest) {
@@ -297,11 +329,17 @@ class TvMainActivity : ComponentActivity() {
                         parent = host,
                         phase = phase,
                         session = session,
+                        voiceSearch = voiceSearch,
                         parentScope = uiScope,
+                        onPublishWatchNext = { items -> watchNext.publish(phase.client, items) },
                         onStartPlayback = ::startPlayback,
                     )
                     swapContent(shell, shell.binding.root)
                     playerController.flushPendingStops(phase.client, phase.user.id)
+                    pendingOpenItemId?.let { id ->
+                        pendingOpenItemId = null
+                        shell.openItemById(id)
+                    }
                 }
             }
         }

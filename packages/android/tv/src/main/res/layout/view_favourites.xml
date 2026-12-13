@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:paddingStart="28dp"
+    android:paddingTop="24dp"
+    android:paddingEnd="28dp"
+    android:paddingBottom="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Favourites"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/fav_count"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
+            android:layout_weight="1"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/fav_type_all"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/bg_rail_item"
+            android:minWidth="0dp"
+            android:paddingHorizontal="14dp"
+            android:text="All"
+            android:textAllCaps="false"
+            android:textColor="@color/tv_button_text"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/fav_type_movies"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/bg_rail_item"
+            android:minWidth="0dp"
+            android:paddingHorizontal="14dp"
+            android:text="Movies"
+            android:textAllCaps="false"
+            android:textColor="@color/tv_button_text"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/fav_type_shows"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="14dp"
+            android:background="@drawable/bg_rail_item"
+            android:minWidth="0dp"
+            android:paddingHorizontal="14dp"
+            android:text="Shows"
+            android:textAllCaps="false"
+            android:textColor="@color/tv_button_text"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/fav_btn_random"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:background="@drawable/bg_tv_button"
+            android:minWidth="0dp"
+            android:paddingHorizontal="16dp"
+            android:text="🎲  Pick Random"
+            android:textAllCaps="false"
+            android:textColor="@color/tv_button_text"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="14dp"
+        android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/fav_grid"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingTop="6dp"
+            android:paddingBottom="24dp" />
+
+        <ProgressBar
+            android:id="@+id/fav_loading"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_gravity="center"
+            android:indeterminateTint="@color/tv_accent"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/fav_empty"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:text="No favourites yet. Press ♥ on any movie or show to add it here."
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="15sp"
+            android:visibility="gone" />
+    </FrameLayout>
+</LinearLayout>
