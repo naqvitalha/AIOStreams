@@ -48,6 +48,7 @@
             android:maxLines="1"
             android:maxWidth="210dp"
             android:minWidth="0dp"
+            android:nextFocusUp="@id/discover_btn_catalog"
             android:paddingHorizontal="14dp"
             android:text="Catalog ▾"
             android:textAllCaps="false"
@@ -63,6 +64,7 @@
             android:background="@drawable/bg_tv_button"
             android:maxLines="1"
             android:minWidth="0dp"
+            android:nextFocusUp="@id/discover_btn_type"
             android:paddingHorizontal="14dp"
             android:text="All ▾"
             android:textAllCaps="false"
@@ -79,6 +81,7 @@
             android:maxLines="1"
             android:maxWidth="200dp"
             android:minWidth="0dp"
+            android:nextFocusUp="@id/discover_btn_genre"
             android:paddingHorizontal="14dp"
             android:text="Genre: All ▾"
             android:textAllCaps="false"
@@ -92,6 +95,7 @@
             android:layout_marginEnd="10dp"
             android:background="@drawable/bg_tv_button"
             android:minWidth="0dp"
+            android:nextFocusUp="@id/discover_btn_watched"
             android:paddingHorizontal="14dp"
             android:text="Watched: All ▾"
             android:textAllCaps="false"
@@ -104,6 +108,8 @@
             android:layout_height="38dp"
             android:background="@drawable/bg_tv_button"
             android:minWidth="0dp"
+            android:nextFocusRight="@id/discover_btn_sort"
+            android:nextFocusUp="@id/discover_btn_sort"
             android:paddingHorizontal="14dp"
             android:text="Sort: Default ▾"
             android:textAllCaps="false"
@@ -124,6 +130,8 @@
             android:layout_height="match_parent"
             android:clipChildren="false"
             android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="false"
             android:paddingHorizontal="6dp"
             android:paddingTop="6dp"
             android:paddingBottom="24dp" />
@@ -133,6 +141,15 @@
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:layout_gravity="center"
+            android:indeterminateTint="@color/tv_accent"
+            android:visibility="gone" />
+
+        <ProgressBar
+            android:id="@+id/discover_loading_more"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="8dp"
             android:indeterminateTint="@color/tv_accent"
             android:visibility="gone" />
 

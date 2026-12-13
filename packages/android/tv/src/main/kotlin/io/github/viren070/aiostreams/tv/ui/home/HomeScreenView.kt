@@ -90,13 +90,15 @@ class HomeScreenView(
             val rowHolder = binding.rowsList.findViewHolderForAdapterPosition(firstVisible)
             val rowCards = rowHolder?.itemView?.findViewById<RecyclerView>(R.id.row_cards)
             val cardLm = rowCards?.layoutManager as? LinearLayoutManager
-            val firstCard = cardLm?.findFirstVisibleItemPosition()
-                ?.takeIf { it != RecyclerView.NO_POSITION } ?: 0
+            val firstCard = cardLm?.findFirstCompletelyVisibleItemPosition()
+                ?.takeIf { it != RecyclerView.NO_POSITION }
+                ?: cardLm?.findFirstVisibleItemPosition()?.takeIf { it != RecyclerView.NO_POSITION }
+                ?: 0
             if (rowCards?.findViewHolderForAdapterPosition(firstCard)?.itemView?.requestFocus() == true) {
                 return true
             }
         }
-        return binding.rowsList.requestFocus()
+        return if (adapter.itemCount > 0) binding.rowsList.requestFocus() else false
     }
 
     fun applyWatchStateChange(itemId: String, played: Boolean?, isFavorite: Boolean?) {
@@ -357,17 +359,21 @@ class HomeScreenView(
         val anyPending = rows.any { !it.loadedOnce }
         binding.homeEmpty.visibility = if (visible.isEmpty() && !anyPending) View.VISIBLE else View.GONE
         adapter.submitList(visible) {
-            if (!focusedInitial && visible.isNotEmpty() && !isRailFocused() && activeDialog == null) {
-                binding.rowsList.post {
-                    if (focusedInitial || isRailFocused() || activeDialog != null) return@post
-                    val firstRow = binding.rowsList.findViewHolderForAdapterPosition(0) ?: return@post
-                    val firstCards = firstRow.itemView.findViewById<RecyclerView>(R.id.row_cards) ?: return@post
-                    firstCards.post {
+            if (visible.isNotEmpty() && !isRailFocused() && activeDialog == null) {
+                if (!focusedInitial) {
+                    binding.rowsList.post {
                         if (focusedInitial || isRailFocused() || activeDialog != null) return@post
-                        if (firstCards.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() == true) {
-                            focusedInitial = true
+                        val firstRow = binding.rowsList.findViewHolderForAdapterPosition(0) ?: return@post
+                        val firstCards = firstRow.itemView.findViewById<RecyclerView>(R.id.row_cards) ?: return@post
+                        firstCards.post {
+                            if (focusedInitial || isRailFocused() || activeDialog != null) return@post
+                            if (firstCards.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() == true) {
+                                focusedInitial = true
+                            }
                         }
                     }
+                } else if (binding.homeRoot.findFocus() == null) {
+                    focusCurrentContent()
                 }
             }
         }

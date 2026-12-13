@@ -3,14 +3,20 @@ package io.github.viren070.aiostreams.tv.ui.home
 import android.app.Activity
 import android.content.ContextWrapper
 import android.os.Process
+import android.view.FocusFinder
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import io.github.viren070.aiostreams.playback.SubtitleMode
+import io.github.viren070.aiostreams.tv.R
 import io.github.viren070.aiostreams.tv.TvApp
 import io.github.viren070.aiostreams.tv.api.BaseItemDto
 import io.github.viren070.aiostreams.tv.api.MediaSourceDto
@@ -40,13 +46,19 @@ import java.lang.ref.WeakReference
 class TvShellView(
     private val inflater: LayoutInflater,
     parent: ViewGroup,
-    val phase: SessionPhase.Ready,
+    initialPhase: SessionPhase.Ready,
     private val session: SessionManager,
     private val voiceSearch: TvVoiceSearch,
     parentScope: CoroutineScope,
     private val onPublishWatchNext: (List<BaseItemDto>) -> Unit,
     private val onStartPlayback: (PlaybackLaunchRequest) -> Unit,
 ) {
+    var phase: SessionPhase.Ready = initialPhase
+        private set
+
+    fun updatePhase(fresh: SessionPhase.Ready) {
+        phase = fresh
+    }
     val binding = ViewTvShellBinding.inflate(inflater, parent, false)
     private val context = parent.context
     private val app = context.applicationContext as TvApp
@@ -116,6 +128,7 @@ class TvShellView(
             binding.navExit to "Exit",
         )
         binding.navHome.isSelected = true
+        binding.navRail.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         updateRailLabels(expanded = false)
 
         val focusListener = View.OnFocusChangeListener { _, _ ->
@@ -123,9 +136,15 @@ class TvShellView(
             binding.navRail.post(syncRailFocusRunnable)
         }
         val dpadRightToContent = View.OnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && event.action == KeyEvent.ACTION_DOWN) {
-                focusActiveTabContent()
-                true
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        focusActiveTabContent()
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> true // Stay inside rail; never escape left.
+                    else -> false
+                }
             } else {
                 false
             }
@@ -159,6 +178,49 @@ class TvShellView(
         Process.killProcess(Process.myPid())
     }
 
+    /**
+     * Explicit left-edge entry into the collapsed side menu. Because navRail blocks descendant
+     * focus while collapsed, Up/Down/Right and progressive loading can never accidentally open it.
+     */
+    fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN || event.keyCode != KeyEvent.KEYCODE_DPAD_LEFT) {
+            return false
+        }
+        if (binding.navRail.hasFocus() || activeDetails != null || activePicker != null) {
+            return false
+        }
+        val focused = binding.shellContent.findFocus() ?: return false
+        if (focused.id == R.id.fav_type_all) {
+            openRail()
+            return true
+        }
+        if (focused is EditText && focused.selectionStart > 0) {
+            return false
+        }
+        val parentRv = focused.parent as? RecyclerView
+        if (parentRv != null) {
+            val pos = parentRv.getChildAdapterPosition(focused)
+            if (pos != RecyclerView.NO_POSITION) {
+                when (val lm = parentRv.layoutManager) {
+                    is GridLayoutManager -> if (pos % lm.spanCount > 0) return false
+                    is LinearLayoutManager -> if (lm.orientation == RecyclerView.HORIZONTAL && pos > 0) return false
+                }
+            }
+        }
+        val nextLeft = FocusFinder.getInstance().findNextFocus(binding.shellContent, focused, View.FOCUS_LEFT)
+        if (nextLeft == null || nextLeft === focused) {
+            openRail()
+            return true
+        }
+        return false
+    }
+
+    fun openRail(): Boolean {
+        binding.navRail.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        setRailExpanded(true)
+        return activeNavView().requestFocus()
+    }
+
     /** Back cancels auto-play fetch -> closes Stream Picker -> pops Details -> jumps focus to TV rail. */
     fun handleBack(): Boolean {
         autoPlayJob?.cancel()
@@ -175,7 +237,7 @@ class TvShellView(
             return true
         }
         if (!binding.navRail.hasFocus()) {
-            activeNavView().requestFocus()
+            openRail()
             return true
         }
         if (activeTab != NavTab.HOME) {
@@ -307,10 +369,12 @@ class TvShellView(
 
     /** Prevents TV D-pad focus from escaping behind the modal StreamPickerView scrim while loading/empty. */
     private fun setBackgroundFocusBlocked(blocked: Boolean) {
-        val mode = if (blocked) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
-        binding.shellContent.descendantFocusability = mode
-        binding.navRail.descendantFocusability = mode
-        activeDetails?.binding?.root?.descendantFocusability = mode
+        val contentMode = if (blocked || railExpanded) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
+        val railMode = if (blocked || !railExpanded) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
+        val detailsMode = if (blocked) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
+        binding.shellContent.descendantFocusability = contentMode
+        binding.navRail.descendantFocusability = railMode
+        activeDetails?.binding?.root?.descendantFocusability = detailsMode
     }
 
     private fun launchPlayback(
@@ -321,8 +385,14 @@ class TvShellView(
         startMs: Long,
     ) {
         val cfg = phase.user.configuration
-        val cfgAudio = cfg?.audioLanguagePreference?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-        val cfgSub = cfg?.subtitleLanguagePreference?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val cfgAudio = (cfg?.audioLanguages.orEmpty() +
+            cfg?.audioLanguagePreference?.split(',')?.map { it.trim() }.orEmpty())
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val cfgSub = (cfg?.subtitleLanguages.orEmpty() +
+            cfg?.subtitleLanguagePreference?.split(',')?.map { it.trim() }.orEmpty())
+            .filter { it.isNotEmpty() }
+            .distinct()
         val s = app.settingsStore
         val audioLangs = s.audioLanguage.takeIf { it.isNotBlank() }?.let(::listOf)
             ?: cfgAudio.ifEmpty { s.effectiveAudioLanguages(phase.syncedPrefs) }
@@ -566,15 +636,25 @@ class TvShellView(
         NavTab.SETTINGS -> binding.navSettings
     }
 
-    private fun focusActiveTabContent(): Boolean = when (val cur = secondaryScreen) {
-        is SearchScreenView -> cur.focusDefault()
-        is DiscoverScreenView -> cur.focusDefault()
-        is FavouritesScreenView -> cur.focusDefault()
-        is SettingsScreenView -> cur.focusDefault()
-        else -> homeScreen.focusCurrentContent()
+    private fun focusActiveTabContent(): Boolean {
+        setRailExpanded(false)
+        return when (val cur = secondaryScreen) {
+            is SearchScreenView -> cur.focusDefault()
+            is DiscoverScreenView -> cur.focusDefault()
+            is FavouritesScreenView -> cur.focusDefault()
+            is SettingsScreenView -> cur.focusDefault()
+            else -> homeScreen.focusCurrentContent()
+        }
     }
 
     private fun setRailExpanded(expanded: Boolean) {
+        if (!expanded) {
+            binding.navRail.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            binding.shellContent.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        } else {
+            binding.navRail.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            binding.shellContent.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
         if (railExpanded == expanded) return
         railExpanded = expanded
         val lp = binding.navRail.layoutParams

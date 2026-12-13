@@ -6,6 +6,8 @@ import android.view.View
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.github.viren070.aiostreams.tv.R
+import kotlin.math.abs
 
 /**
  * Horizontal TV row LayoutManager that:
@@ -73,9 +75,14 @@ class TvHorizontalLayoutManager(
                 if (pos >= itemCount - 1) {
                     focused
                 } else {
-                    findViewByPosition(pos + 1) ?: run {
-                        scrollToPosition(pos + 1)
-                        focused
+                    val next = findViewByPosition(pos + 1)
+                    when {
+                        next == null -> {
+                            scrollToPosition(pos + 1)
+                            focused
+                        }
+                        !next.isFocusable -> focused
+                        else -> next
                     }
                 }
             }
@@ -155,10 +162,18 @@ class TvGridLayoutManager(
 }
 
 /**
- * Vertical TV rows LayoutManager that clamps D-pad Up at row 0 and D-pad Down at the last row
- * so scrolling vertically never leaks focus into the side navigation rail.
+ * Vertical TV rows LayoutManager that:
+ * - Clamps D-pad Up at [minFocusablePos] and Down at the last row so vertical scrolling never
+ *   leaks focus into the side navigation rail.
+ * - Resolves Up/Down targets directly inside the adjacent row's horizontal `row_cards` RecyclerView
+ *   so moving from a right-hand card across a shorter row never skips the short row.
+ * - Optionally clamps D-pad Right when [trapRight] is true (e.g. Settings list).
  */
-class TvVerticalLayoutManager(context: Context) : LinearLayoutManager(context, RecyclerView.VERTICAL, false) {
+class TvVerticalLayoutManager(
+    context: Context,
+    private val minFocusablePos: Int = 0,
+    private val trapRight: Boolean = false,
+) : LinearLayoutManager(context, RecyclerView.VERTICAL, false) {
 
     override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
         extraLayoutSpace[0] = 320
@@ -166,6 +181,9 @@ class TvVerticalLayoutManager(context: Context) : LinearLayoutManager(context, R
     }
 
     override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
+        if (trapRight && direction == View.FOCUS_RIGHT) {
+            return focused
+        }
         if (direction != View.FOCUS_UP && direction != View.FOCUS_DOWN) {
             return super.onInterceptFocusSearch(focused, direction)
         }
@@ -173,28 +191,40 @@ class TvVerticalLayoutManager(context: Context) : LinearLayoutManager(context, R
         val pos = getPosition(rowView)
         if (pos == RecyclerView.NO_POSITION) return super.onInterceptFocusSearch(focused, direction)
 
-        return when (direction) {
-            View.FOCUS_UP -> {
-                if (pos <= 0) {
-                    focused
-                } else if (findViewByPosition(pos - 1) == null) {
-                    scrollToPosition(pos - 1)
-                    focused
-                } else {
-                    super.onInterceptFocusSearch(focused, direction)
-                }
-            }
-            View.FOCUS_DOWN -> {
-                if (pos >= itemCount - 1) {
-                    focused
-                } else if (findViewByPosition(pos + 1) == null) {
-                    scrollToPosition(pos + 1)
-                    focused
-                } else {
-                    super.onInterceptFocusSearch(focused, direction)
-                }
-            }
-            else -> super.onInterceptFocusSearch(focused, direction)
+        val targetPos = if (direction == View.FOCUS_UP) pos - 1 else pos + 1
+        if (targetPos < minFocusablePos || targetPos >= itemCount) {
+            return focused
         }
+        val targetRow = findViewByPosition(targetPos)
+        if (targetRow == null) {
+            scrollToPosition(targetPos)
+            return focused
+        }
+        val targetCards = targetRow.findViewById<RecyclerView>(R.id.row_cards)
+        if (targetCards != null && targetCards.childCount > 0) {
+            return closestFocusableChild(targetCards, focused) ?: focused
+        }
+        return super.onInterceptFocusSearch(focused, direction)
+    }
+
+    private fun closestFocusableChild(rowCards: RecyclerView, from: View): View? {
+        val fromLoc = IntArray(2)
+        from.getLocationOnScreen(fromLoc)
+        val fromCenterX = fromLoc[0] + from.width / 2
+        val childLoc = IntArray(2)
+        var best: View? = null
+        var bestDist = Int.MAX_VALUE
+        for (i in 0 until rowCards.childCount) {
+            val child = rowCards.getChildAt(i) ?: continue
+            if (!child.isFocusable || child.visibility != View.VISIBLE) continue
+            child.getLocationOnScreen(childLoc)
+            val centerX = childLoc[0] + child.width / 2
+            val dist = abs(centerX - fromCenterX)
+            if (dist < bestDist) {
+                bestDist = dist
+                best = child
+            }
+        }
+        return best
     }
 }

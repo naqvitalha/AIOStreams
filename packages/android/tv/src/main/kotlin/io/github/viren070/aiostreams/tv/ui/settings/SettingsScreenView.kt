@@ -31,6 +31,7 @@ import io.github.viren070.aiostreams.tv.databinding.ItemSettingRowBinding
 import io.github.viren070.aiostreams.tv.databinding.ViewSettingsBinding
 import io.github.viren070.aiostreams.tv.player.NativePlaybackState
 import io.github.viren070.aiostreams.tv.ui.TvContextMenu
+import io.github.viren070.aiostreams.tv.ui.TvVerticalLayoutManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,11 +67,13 @@ class SettingsScreenView(
         binding.settingsSubtitle.text = "${phase.server.name} · ${phase.user.name}$srvVer"
 
         binding.settingsList.apply {
-            layoutManager = LinearLayoutManager(context, RecyclerView.VERTICAL, false)
+            layoutManager = TvVerticalLayoutManager(context, minFocusablePos = 1, trapRight = true)
             adapter = this@SettingsScreenView.adapter
             itemAnimator = null
             overScrollMode = View.OVER_SCROLL_NEVER
             setHasFixedSize(true)
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            isFocusable = false
         }
 
         rebuildRows()
@@ -82,8 +85,12 @@ class SettingsScreenView(
         if (firstAction >= 0) {
             val vh = binding.settingsList.findViewHolderForAdapterPosition(firstAction)
             if (vh?.itemView?.requestFocus() == true) return true
+            binding.settingsList.post {
+                binding.settingsList.findViewHolderForAdapterPosition(firstAction)?.itemView?.requestFocus()
+            }
+            return true
         }
-        return binding.settingsList.requestFocus()
+        return false
     }
 
     fun destroy() {

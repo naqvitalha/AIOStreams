@@ -81,7 +81,9 @@ data class ServerInfo(
 @Serializable
 data class UserConfigurationDto(
     @SerialName("AudioLanguagePreference") val audioLanguagePreference: String? = null,
+    @SerialName("AudioLanguages") val audioLanguages: List<String> = emptyList(),
     @SerialName("SubtitleLanguagePreference") val subtitleLanguagePreference: String? = null,
+    @SerialName("SubtitleLanguages") val subtitleLanguages: List<String> = emptyList(),
     @SerialName("SubtitleMode") val subtitleMode: String? = null,
 )
 

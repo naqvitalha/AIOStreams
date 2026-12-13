@@ -124,6 +124,12 @@ class TvMainActivity : ComponentActivity() {
             if (overlay != null && overlay.dispatchKey(event)) {
                 return true
             }
+            if (overlay == null) {
+                val shell = activeScreen as? TvShellView
+                if (shell != null && shell.dispatchKeyEvent(event)) {
+                    return true
+                }
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -327,7 +333,7 @@ class TvMainActivity : ComponentActivity() {
                     val shell = TvShellView(
                         inflater = layoutInflater,
                         parent = host,
-                        phase = phase,
+                        initialPhase = phase,
                         session = session,
                         voiceSearch = voiceSearch,
                         parentScope = uiScope,
@@ -340,6 +346,8 @@ class TvMainActivity : ComponentActivity() {
                         pendingOpenItemId = null
                         shell.openItemById(id)
                     }
+                } else {
+                    (activeScreen as? TvShellView)?.updatePhase(phase)
                 }
             }
         }

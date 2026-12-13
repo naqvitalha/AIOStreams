@@ -30,7 +30,7 @@ class PosterGridAdapter(
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         holder.bind(getItem(position))
-        if (onEndReached != null && position >= itemCount - 15) {
+        if (onEndReached != null && position >= itemCount - 18) {
             holder.itemView.post { onEndReached.invoke() }
         }
     }

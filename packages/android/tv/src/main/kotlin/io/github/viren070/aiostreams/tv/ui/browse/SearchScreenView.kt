@@ -155,12 +155,25 @@ class SearchScreenView(
     }
 
     private fun setQueryProgrammatically(text: String) {
+        if (binding.searchRecentSection.hasFocus()) {
+            binding.searchInput.requestFocus()
+        }
         suppressWatcher = true
         binding.searchInput.setText(text)
         binding.searchInput.setSelection(text.length)
         binding.searchBtnClear.isVisible = text.isNotEmpty()
         binding.searchRecentSection.isVisible = false
+        updateTypeFocusTargets()
         suppressWatcher = false
+    }
+
+    private fun updateTypeFocusTargets() {
+        val recentVisible = binding.searchRecentSection.isVisible
+        val downTarget = if (recentVisible) binding.searchRecentList.id else binding.searchResultsGrid.id
+        binding.searchTypeAll.nextFocusDownId = downTarget
+        binding.searchTypeMovies.nextFocusDownId = downTarget
+        binding.searchTypeShows.nextFocusDownId = downTarget
+        binding.searchTypeShows.nextFocusRightId = if (recentVisible) binding.searchClearRecent.id else binding.searchTypeShows.id
     }
 
     private fun startVoice() {
@@ -244,6 +257,7 @@ class SearchScreenView(
     private fun renderRecent(items: List<String>) {
         val show = items.isNotEmpty() && binding.searchInput.text.isNullOrBlank()
         binding.searchRecentSection.isVisible = show
+        updateTypeFocusTargets()
         recentAdapter.submitList(items)
     }
 

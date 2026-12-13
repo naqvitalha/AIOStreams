@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil3.dispose
 import coil3.load
 import coil3.size.Scale
+import io.github.viren070.aiostreams.tv.R
 import io.github.viren070.aiostreams.tv.api.ArtworkUrls
 import io.github.viren070.aiostreams.tv.api.BaseItemDto
 import io.github.viren070.aiostreams.tv.api.JellyfinClient
@@ -25,7 +26,10 @@ import io.github.viren070.aiostreams.tv.ui.TvHorizontalLayoutManager
 
 private const val TYPE_WIDE = 0
 private const val TYPE_POSTER = 1
+private const val TYPE_LOADING = 2
 private const val URL_UNSET = "\u0000"
+private const val LOADING_SENTINEL_ID = "__loading_more__"
+private val LOADING_SENTINEL = BaseItemDto(id = LOADING_SENTINEL_ID)
 
 class HomeRowsAdapter(
     private val client: JellyfinClient,
@@ -107,7 +111,7 @@ class HomeRowsAdapter(
                 val row = boundRow ?: return@HomeCardsAdapter
                 focusMemory.record(row.id, pos)
                 onItemFocused(row.id, item)
-                if (row.canLoadMore && pos >= row.items.size - 8) {
+                if (row.canLoadMore && pos >= row.items.size - 10) {
                     onLoadMore(row)
                 }
             },
@@ -126,9 +130,10 @@ class HomeRowsAdapter(
             val prev = boundRow
             val sameRow = prev != null && prev.id == row.id
             boundRow = row
-            binding.rowTitle.text = if (row.loadingMore) "${row.title}  ·  Loading…" else row.title
-            if (!sameRow || prev.items != row.items) {
-                cardsAdapter.submitList(row.items) {
+            binding.rowTitle.text = row.title
+            val listWithLoader = if (row.loadingMore) row.items + LOADING_SENTINEL else row.items
+            if (!sameRow || prev.items != row.items || prev.loadingMore != row.loadingMore) {
+                cardsAdapter.submitList(listWithLoader) {
                     if (!sameRow && boundRow?.id == row.id && row.items.isNotEmpty()) {
                         val saved = focusMemory.positionFor(row.id, row.items.size)
                         if (saved > 0) {
@@ -162,19 +167,23 @@ private class HomeCardsAdapter(
     private val onMenu: (item: BaseItemDto) -> Unit,
 ) : ListAdapter<BaseItemDto, RecyclerView.ViewHolder>(ItemDiff) {
 
-    override fun getItemViewType(position: Int): Int =
-        if (shape == HomeRowShape.WIDE) TYPE_WIDE else TYPE_POSTER
+    override fun getItemViewType(position: Int): Int = when {
+        getItem(position).id == LOADING_SENTINEL_ID -> TYPE_LOADING
+        shape == HomeRowShape.WIDE -> TYPE_WIDE
+        else -> TYPE_POSTER
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
-        return if (viewType == TYPE_WIDE) {
-            WideHolder(ItemWideCardBinding.inflate(inflater, parent, false), client, onFocused, onClicked, onMenu)
-        } else {
-            PosterHolder(ItemPosterCardBinding.inflate(inflater, parent, false), client, onFocused, onClicked, onMenu)
+        return when (viewType) {
+            TYPE_LOADING -> LoadingHolder(inflater.inflate(R.layout.item_loading_card, parent, false))
+            TYPE_WIDE -> WideHolder(ItemWideCardBinding.inflate(inflater, parent, false), client, onFocused, onClicked, onMenu)
+            else -> PosterHolder(ItemPosterCardBinding.inflate(inflater, parent, false), client, onFocused, onClicked, onMenu)
         }
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        if (holder is LoadingHolder) return
         val item = getItem(position)
         when (holder) {
             is WideHolder -> holder.bind(item)
@@ -188,6 +197,8 @@ private class HomeCardsAdapter(
             is PosterHolder -> holder.recycle()
         }
     }
+
+    private class LoadingHolder(view: View) : RecyclerView.ViewHolder(view)
 
     private class WideHolder(
         private val binding: ItemWideCardBinding,

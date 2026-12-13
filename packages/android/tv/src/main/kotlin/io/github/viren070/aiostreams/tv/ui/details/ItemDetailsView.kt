@@ -216,6 +216,16 @@ class ItemDetailsView(
             setHasFixedSize(true)
             isNestedScrollingEnabled = false
         }
+        listOf(
+            binding.seasonsList,
+            binding.episodesList,
+            binding.castList,
+            binding.collectionList,
+            binding.similarList,
+        ).forEach { rv ->
+            rv.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            rv.isFocusable = false
+        }
     }
 
     private fun setupButtons() {
@@ -483,24 +493,17 @@ class ItemDetailsView(
 
     private fun triggerPrimaryPrefetch(target: BaseItemDto) {
         prefetchedPrimaryId = target.id
-        val existing = prefetchCache.peek(target.id)
-        if (existing != null) {
-            showPrefetchReady(StreamSelection.playableSources(existing).size)
-            return
-        }
-        binding.detailsPrefetchStatus.text = "Preloading streams…"
-        // Observe on screenScope so destroying Details releases this View immediately while shellScope finishes warming cache.
+        binding.detailsPrefetchStatus.text = ""
+        if (prefetchCache.peek(target.id) != null) return
+        // Silently warm StreamPrefetchCache in background; clicking Play awaits this same in-flight call.
         primaryPrefetchJob?.cancel()
         primaryPrefetchJob = screenScope.launch {
-            val res = suspendRunCatching { prefetchCache.getOrFetch(target.id) }.getOrNull()
-            if (primaryPlayable?.id == target.id) {
-                showPrefetchReady(StreamSelection.playableSources(res).size)
-            }
+            suspendRunCatching { prefetchCache.getOrFetch(target.id) }
         }
     }
 
-    private fun showPrefetchReady(count: Int) {
-        binding.detailsPrefetchStatus.text = if (count > 0) "$count streams ready" else ""
+    private fun showPrefetchReady(@Suppress("UNUSED_PARAMETER") count: Int) {
+        binding.detailsPrefetchStatus.text = ""
     }
 
     private fun renderHeader(item: BaseItemDto) {
@@ -586,6 +589,9 @@ class ItemDetailsView(
             epCode != null -> "▶  Play $epCode"
             else -> "▶  Play"
         }
+        if (!hasResume && binding.btnRestart.hasFocus()) {
+            binding.btnPlay.requestFocus()
+        }
         binding.btnRestart.visibility = if (hasResume) View.VISIBLE else View.GONE
     }
 
@@ -597,6 +603,8 @@ class ItemDetailsView(
         val showFav = isFav || pageItem.type == "Movie" || pageItem.type == "Series" || pageItem.type == "TvChannel"
         binding.btnFavourite.visibility = if (showFav) View.VISIBLE else View.GONE
         binding.btnFavourite.text = if (isFav) "♥ Favourited" else "♡ Favourite"
+        // Always clamp Right on whichever action button is rightmost so focus never jumps to Cast.
+        binding.btnWatched.nextFocusRightId = if (showFav) binding.btnFavourite.id else binding.btnWatched.id
     }
 
     private fun renderCast(item: BaseItemDto) {

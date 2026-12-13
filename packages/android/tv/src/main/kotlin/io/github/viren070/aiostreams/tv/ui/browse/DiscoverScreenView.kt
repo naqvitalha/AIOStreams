@@ -88,6 +88,9 @@ class DiscoverScreenView(
         binding.discoverBtnSort.setOnClickListener { openSortDialog() }
         binding.discoverBtnWatched.isVisible = info.stock
         binding.discoverBtnSort.isVisible = info.stock
+        if (!info.stock) {
+            binding.discoverBtnGenre.nextFocusRightId = binding.discoverBtnGenre.id
+        }
 
         updateFilterLabels()
         loadCatalogs()
@@ -181,6 +184,7 @@ class DiscoverScreenView(
         loadJob?.cancel()
         pageJob?.cancel()
         loadingPage = false
+        binding.discoverLoadingMore.isVisible = false
         items.clear()
         seenIds.clear()
         totalCount = 0
@@ -264,6 +268,7 @@ class DiscoverScreenView(
         val cat = selectedCatalog ?: return
         if (loadingPage || items.isEmpty() || items.size >= totalCount || items.size >= MAX_ITEMS) return
         loadingPage = true
+        binding.discoverLoadingMore.isVisible = true
         val start = items.size
         val types = effectiveIncludeTypes(cat)
         val sortBy = if (info.stock) selectedSort.sortBy else null
@@ -285,6 +290,7 @@ class DiscoverScreenView(
                 )
             }
             loadingPage = false
+            binding.discoverLoadingMore.isVisible = false
             val qr = res.getOrNull() ?: return@launch
             val added = qr.items.filter { seenIds.add(it.id) }
             if (added.isEmpty()) {
