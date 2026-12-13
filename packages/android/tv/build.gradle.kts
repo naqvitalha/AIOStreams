@@ -62,8 +62,13 @@ android {
 
 dependencies {
     implementation(project(":logs"))
+    implementation(project(":playback"))
+    implementation(project(":exoplayer"))
+    implementation(project(":mpv"))
+    implementation(project(":natives"))
     implementation(libs.androidx.activity)
     implementation(libs.androidx.core)
+    implementation(libs.androidx.media3.session)
     implementation(libs.androidx.recyclerview)
     implementation(libs.coil)
     implementation(libs.coil.network.okhttp)

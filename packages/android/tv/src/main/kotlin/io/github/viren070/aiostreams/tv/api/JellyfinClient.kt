@@ -366,13 +366,14 @@ class JellyfinClient(
         itemId: String,
         sourceId: String? = null,
         refresh: Boolean = false,
+        kept: Boolean = false,
         skipSubtitles: Boolean = true,
         full: Boolean = false,
     ): PlaybackInfoResponse {
         val body = PlaybackInfoRequest(
             userId = userId,
             mediaSourceId = sourceId,
-            fresh = if (sourceId == null) true else null,
+            fresh = if (sourceId == null && !kept) true else null,
             refresh = if (refresh) true else null,
             skipSubtitles = if (skipSubtitles) true else null,
             allVersions = true,
@@ -391,6 +392,39 @@ class JellyfinClient(
             jsonBody = json.encodeToString(PlaybackInfoRequest.serializer(), body),
             deserializer = PlaybackInfoResponse.serializer(),
         ).normalized()
+    }
+
+    suspend fun reportPlaybackStart(body: PlaybackReportBody) {
+        requestRaw(
+            method = "POST",
+            path = "/Sessions/Playing",
+            jsonBody = json.encodeToString(PlaybackReportBody.serializer(), body),
+        )
+    }
+
+    suspend fun reportPlaybackProgress(body: PlaybackReportBody) {
+        requestRaw(
+            method = "POST",
+            path = "/Sessions/Playing/Progress",
+            jsonBody = json.encodeToString(PlaybackReportBody.serializer(), body),
+        )
+    }
+
+    suspend fun reportPlaybackStopped(body: PlaybackReportBody) {
+        requestRaw(
+            method = "POST",
+            path = "/Sessions/Playing/Stopped",
+            jsonBody = json.encodeToString(PlaybackReportBody.serializer(), body),
+        )
+    }
+
+    suspend fun postUserData(userId: String, itemId: String, body: UserDataUpdateBody) {
+        requestRaw(
+            method = "POST",
+            path = "/UserItems/${encodePathSegment(itemId)}/UserData",
+            query = mapOf("userId" to userId),
+            jsonBody = json.encodeToString(UserDataUpdateBody.serializer(), body),
+        )
     }
 
     private suspend fun <Res> request(
@@ -472,7 +506,7 @@ class JellyfinClient(
     companion object {
         const val CLIENT_NAME = "AIOStreams Android TV"
         const val PIN_REQUIRED = "PIN required"
-        private const val LISTED_SOURCE_FIELDS = "Id,Type,Name,Path,RunTimeTicks,aiostreams"
+        private const val LISTED_SOURCE_FIELDS = "Id,Type,Name,Path,Size,RunTimeTicks,RequiredHttpHeaders,aiostreams"
 
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val EMPTY_BODY = ByteArray(0).toRequestBody(null)

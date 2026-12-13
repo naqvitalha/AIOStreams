@@ -122,6 +122,38 @@ class HomeScreenView(
         refreshContinue()
     }
 
+    fun applyPlaybackStopped(itemId: String, positionMs: Long, durationMs: Long, finished: Boolean) {
+        repo.invalidateDetails(itemId)
+        val ticks = if (finished) 0L else positionMs.coerceAtLeast(0L) * 10_000L
+        val pct = if (finished) null else if (durationMs > 0L) (positionMs * 100.0) / durationMs else null
+        for (i in rows.indices) {
+            val row = rows[i]
+            if (row.items.any { it.id == itemId }) {
+                val updated = row.items.map { entry ->
+                    if (entry.id == itemId) {
+                        val cur = entry.userData ?: UserItemDataDto()
+                        entry.copy(
+                            userData = cur.copy(
+                                played = cur.played || finished,
+                                playbackPositionTicks = ticks,
+                                playedPercentage = pct,
+                            ),
+                        )
+                    } else {
+                        entry
+                    }
+                }
+                rows[i] = row.copy(items = updated)
+            }
+        }
+        publishRows()
+        // Wait briefly so the async /Sessions/Playing/Stopped POST lands before refetching Continue Watching.
+        screenScope.launch {
+            delay(450L)
+            refreshContinue()
+        }
+    }
+
     fun refreshContinue() {
         screenScope.launch {
             val refreshed = repo.refreshContinueRows() ?: return@launch
@@ -151,19 +183,48 @@ class HomeScreenView(
         binding.homeLoading.visibility = View.VISIBLE
         binding.homeEmpty.visibility = View.GONE
         screenScope.launch {
-            val loaded = repo.loadInitialRows()
-            rows.clear()
-            rows.addAll(loaded)
+            // Phase 1: Instant load from disk cache (< 100ms cold start).
+            val cached = repo.loadCachedInitialRows()
+            if (cached.isNotEmpty()) {
+                rows.clear()
+                rows.addAll(cached)
+                binding.homeLoading.visibility = View.GONE
+                publishRows()
+                rows.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.let { first ->
+                    lastHeroId = first.id
+                    renderHeroText(first)
+                    renderHeroMedia(first)
+                }
+            }
+
+            // Phase 2: Revalidate from network in background and smoothly patch any diffs.
+            val fresh = repo.loadInitialRows()
             binding.homeLoading.visibility = View.GONE
-            if (rows.isEmpty()) {
+            if (fresh.isEmpty() && rows.isEmpty()) {
                 binding.homeEmpty.visibility = View.VISIBLE
                 return@launch
             }
-            publishRows()
+            if (fresh.isNotEmpty()) {
+                val existingById = rows.associateBy { it.id }
+                val merged = fresh.map { row ->
+                    val prev = existingById[row.id]
+                    if (row.parentId != null && prev != null && prev.items.isNotEmpty()) {
+                        row.copy(items = prev.items, totalCount = prev.totalCount, loading = false, loadedOnce = false)
+                    } else {
+                        row
+                    }
+                }
+                rows.clear()
+                rows.addAll(merged)
+                publishRows()
+            }
             prefetchNextCatalogs(3)
-            rows.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.let { first ->
-                renderHeroText(first)
-                renderHeroMedia(first)
+            if (lastHeroId == null) {
+                rows.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.let { first ->
+                    lastHeroId = first.id
+                    renderHeroText(first)
+                    renderHeroMedia(first)
+                }
             }
         }
     }
@@ -222,7 +283,12 @@ class HomeScreenView(
             } catch (_: Exception) {
                 val idx = rows.indexOfFirst { it.id == row.id }
                 if (idx >= 0) {
-                    rows.removeAt(idx)
+                    if (rows[idx].items.isEmpty()) {
+                        rows.removeAt(idx)
+                    } else {
+                        // Offline: keep cached items visible instead of wiping the row.
+                        rows[idx] = rows[idx].copy(loading = false, loadedOnce = true)
+                    }
                     publishRows()
                 }
             } finally {

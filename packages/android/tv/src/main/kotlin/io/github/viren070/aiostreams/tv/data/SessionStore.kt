@@ -3,6 +3,7 @@ package io.github.viren070.aiostreams.tv.data
 import android.content.Context
 import android.content.SharedPreferences
 import io.github.viren070.aiostreams.tv.api.JellyfinClient
+import io.github.viren070.aiostreams.tv.api.PublicSystemInfo
 import io.github.viren070.aiostreams.tv.api.SavedServer
 import io.github.viren070.aiostreams.tv.api.StoredCredentials
 import io.github.viren070.aiostreams.tv.api.UserDto
@@ -24,6 +25,8 @@ class SessionStore(context: Context) {
     @Volatile private var currentBaseLoaded: Boolean = false
     @Volatile private var cachedCreds: Map<String, StoredCredentials>? = null
     @Volatile private var cachedUsers: Map<String, UserDto>? = null
+    @Volatile private var cachedServerInfos: Map<String, PublicSystemInfo>? = null
+    @Volatile private var cachedPrefsByKey: Map<String, Map<String, String>>? = null
 
     fun deviceId(): String {
         cachedDeviceId?.let { return it }
@@ -138,6 +141,27 @@ class SessionStore(context: Context) {
 
     fun readCachedUser(base: String): UserDto? = readUserMap()[base]
 
+    fun saveServerInfo(base: String, info: PublicSystemInfo) {
+        val map = readServerInfoMap().toMutableMap()
+        map[base] = info
+        cachedServerInfos = map
+        prefs.edit().putString(KEY_CACHED_SERVER_INFO, json.encodeToString(serverInfoMapSerializer, map)).apply()
+    }
+
+    fun readCachedServerInfo(base: String): PublicSystemInfo? = readServerInfoMap()[base]
+
+    fun saveSyncedPrefs(base: String, userId: String, syncedPrefs: Map<String, String>) {
+        val key = "$base|$userId"
+        val map = readSyncedPrefsMap().toMutableMap()
+        if (map[key] == syncedPrefs) return
+        map[key] = syncedPrefs
+        cachedPrefsByKey = map
+        prefs.edit().putString(KEY_CACHED_SYNCED_PREFS, json.encodeToString(syncedPrefsMapSerializer, map)).apply()
+    }
+
+    fun readSyncedPrefs(base: String, userId: String): Map<String, String> =
+        readSyncedPrefsMap()["$base|$userId"].orEmpty()
+
     fun clearCredentials(base: String) {
         val map = readCredMap().toMutableMap()
         val users = readUserMap().toMutableMap()
@@ -183,6 +207,30 @@ class SessionStore(context: Context) {
         return parsed
     }
 
+    private fun readServerInfoMap(): Map<String, PublicSystemInfo> {
+        cachedServerInfos?.let { return it }
+        val raw = prefs.getString(KEY_CACHED_SERVER_INFO, null)
+        val parsed = if (raw == null) {
+            emptyMap()
+        } else {
+            runCatching { json.decodeFromString(serverInfoMapSerializer, raw) }.getOrDefault(emptyMap())
+        }
+        cachedServerInfos = parsed
+        return parsed
+    }
+
+    private fun readSyncedPrefsMap(): Map<String, Map<String, String>> {
+        cachedPrefsByKey?.let { return it }
+        val raw = prefs.getString(KEY_CACHED_SYNCED_PREFS, null)
+        val parsed = if (raw == null) {
+            emptyMap()
+        } else {
+            runCatching { json.decodeFromString(syncedPrefsMapSerializer, raw) }.getOrDefault(emptyMap())
+        }
+        cachedPrefsByKey = parsed
+        return parsed
+    }
+
     companion object {
         private const val PREFS_NAME = "aiostreams_tv_session"
         private const val KEY_DEVICE_ID = "device_id"
@@ -190,9 +238,16 @@ class SessionStore(context: Context) {
         private const val KEY_CURRENT_SERVER = "current_server"
         private const val KEY_CREDENTIALS = "credentials"
         private const val KEY_CACHED_USERS = "cached_users"
+        private const val KEY_CACHED_SERVER_INFO = "cached_server_info"
+        private const val KEY_CACHED_SYNCED_PREFS = "cached_synced_prefs"
         private const val KEY_HERO_MODE = "hero_mode"
 
         private val credMapSerializer = MapSerializer(String.serializer(), StoredCredentials.serializer())
         private val userMapSerializer = MapSerializer(String.serializer(), UserDto.serializer())
+        private val serverInfoMapSerializer = MapSerializer(String.serializer(), PublicSystemInfo.serializer())
+        private val syncedPrefsMapSerializer = MapSerializer(
+            String.serializer(),
+            MapSerializer(String.serializer(), String.serializer()),
+        )
     }
 }

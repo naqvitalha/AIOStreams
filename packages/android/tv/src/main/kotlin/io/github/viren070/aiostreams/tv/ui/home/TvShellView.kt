@@ -7,40 +7,52 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
+import io.github.viren070.aiostreams.playback.SubtitleMode
+import io.github.viren070.aiostreams.tv.TvApp
 import io.github.viren070.aiostreams.tv.api.BaseItemDto
+import io.github.viren070.aiostreams.tv.api.MediaSourceDto
+import io.github.viren070.aiostreams.tv.api.suspendRunCatching
 import io.github.viren070.aiostreams.tv.data.HomeRepository
 import io.github.viren070.aiostreams.tv.data.SessionManager
 import io.github.viren070.aiostreams.tv.data.SessionPhase
 import io.github.viren070.aiostreams.tv.data.StreamPrefetchCache
+import io.github.viren070.aiostreams.tv.data.StreamSelection
 import io.github.viren070.aiostreams.tv.databinding.ViewTvShellBinding
+import io.github.viren070.aiostreams.tv.player.PlaybackLaunchRequest
 import io.github.viren070.aiostreams.tv.ui.details.ItemDetailsView
+import io.github.viren070.aiostreams.tv.ui.picker.StreamPickerView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 
 class TvShellView(
     private val inflater: LayoutInflater,
     parent: ViewGroup,
-    private val phase: SessionPhase.Ready,
+    val phase: SessionPhase.Ready,
     private val session: SessionManager,
     parentScope: CoroutineScope,
+    private val onStartPlayback: (PlaybackLaunchRequest) -> Unit,
 ) {
     val binding = ViewTvShellBinding.inflate(inflater, parent, false)
     private val context = parent.context
+    private val app = context.applicationContext as TvApp
     private val shellScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.Main.immediate)
     private val collapsedWidthPx = (60 * context.resources.displayMetrics.density).toInt()
     private val expandedWidthPx = (196 * context.resources.displayMetrics.density).toInt()
     private var railExpanded = false
     private var activeDialog: AlertDialog? = null
 
-    private val prefetchCache = StreamPrefetchCache(
+    val prefetchCache = StreamPrefetchCache(
         client = phase.client,
         userId = phase.user.id,
         scope = shellScope,
     )
+    val syncedQuickFiltersRaw: String? get() = phase.syncedPrefs["versionFilters"]
+    val canRefreshVersions: Boolean get() = phase.info.hasFeature("refreshVersions") || !phase.info.stock
 
     private val homeScreen: HomeScreenView
 
@@ -48,6 +60,10 @@ class TvShellView(
     private val detailsHistory = ArrayList<BaseItemDto>()
     private var activeDetails: ItemDetailsView? = null
     private var homeReturnFocus: WeakReference<View>? = null
+
+    private var activePicker: StreamPickerView? = null
+    private var pickerReturnFocus: WeakReference<View>? = null
+    private var autoPlayJob: Job? = null
 
     private val navEntries: List<Pair<TextView, Pair<String, String>>>
     private val syncRailFocusRunnable = Runnable {
@@ -62,13 +78,14 @@ class TvShellView(
             info = phase.info,
             userId = phase.user.id,
             mergeNextUp = mergeNextUp,
+            apiCache = app.apiCache,
         )
         homeScreen = HomeScreenView(
             inflater = inflater,
             parent = binding.shellContent,
             repo = repo,
             parentScope = shellScope,
-            isRailFocused = { binding.navRail.hasFocus() || activeDetails != null },
+            isRailFocused = { binding.navRail.hasFocus() || activeDetails != null || activePicker != null },
             onOpenItem = ::openDetails,
         )
         binding.shellContent.addView(homeScreen.binding.root)
@@ -103,6 +120,7 @@ class TvShellView(
         }
 
         binding.navHome.setOnClickListener {
+            closePicker()
             closeAllDetails()
             homeScreen.focusCurrentContent()
         }
@@ -125,8 +143,14 @@ class TvShellView(
         binding.navSettings.setOnClickListener { openQuickAccountMenu() }
     }
 
-    /** Back pops Details -> jumps focus to TV rail -> lets Activity exit. */
+    /** Back cancels auto-play fetch -> closes Stream Picker -> pops Details -> jumps focus to TV rail. */
     fun handleBack(): Boolean {
+        autoPlayJob?.cancel()
+        autoPlayJob = null
+        if (activePicker != null) {
+            closePicker()
+            return true
+        }
         if (activeDetails != null) {
             popTopDetails()
             return true
@@ -138,10 +162,24 @@ class TvShellView(
         return false
     }
 
+    fun onPlaybackStopped(itemId: String, positionMs: Long, durationMs: Long, finished: Boolean) {
+        activeDetails?.applyPlaybackStopped(itemId, positionMs, durationMs, finished)
+        homeScreen.applyPlaybackStopped(itemId, positionMs, durationMs, finished)
+    }
+
+    fun focusAfterPlayback() {
+        val saved = pickerReturnFocus?.get()?.takeIf { it.isAttachedToWindow }
+        pickerReturnFocus = null
+        if (saved?.requestFocus() == true) return
+        activeDetails?.focusDefault() ?: homeScreen.focusCurrentContent()
+    }
+
     fun destroy() {
+        autoPlayJob?.cancel()
         binding.navRail.removeCallbacks(syncRailFocusRunnable)
         activeDialog?.dismiss()
         activeDialog = null
+        closePicker(restoreFocus = false)
         detachActiveDetails()
         detailsHistory.clear()
         homeReturnFocus = null
@@ -150,7 +188,136 @@ class TvShellView(
         shellScope.cancel()
     }
 
+    private fun handlePlayRequest(item: BaseItemDto, startMs: Long, forcePicker: Boolean) {
+        autoPlayJob?.cancel()
+        val rawAutoPlay = phase.syncedPrefs["autoPlayFirst"]
+        val autoPlayFirst = rawAutoPlay == "1" || rawAutoPlay.equals("true", ignoreCase = true)
+        val isLive = item.type == "TvChannel" || item.type == "Program"
+        val remembered = app.lastVersionStore.get(item.id)
+        val straightPlay = isLive || StreamSelection.shouldAutoPlay(autoPlayFirst, startMs, remembered, forcePicker)
+
+        // Fast path: check prefetched cache first (0 ms) for both straight-play AND single-stream titles.
+        val cached = prefetchCache.peek(item.id)
+        if (cached != null) {
+            val sources = StreamSelection.playableSources(cached)
+            if (straightPlay) {
+                val chosen = StreamSelection.findVersion(sources, remembered) ?: sources.firstOrNull()
+                if (chosen != null) {
+                    launchPlayback(item, chosen, sources, cached.playSessionId, startMs)
+                    return
+                }
+            } else if (!forcePicker && sources.size == 1) {
+                launchPlayback(item, sources[0], sources, cached.playSessionId, startMs)
+                return
+            }
+        }
+
+        if (!straightPlay) {
+            openStreamPicker(item, startMs, autoPickSingle = !forcePicker)
+            return
+        }
+
+        Toast.makeText(context, "Finding stream…", Toast.LENGTH_SHORT).show()
+        autoPlayJob = shellScope.launch {
+            val info = suspendRunCatching { prefetchCache.getOrFetch(item.id, forceRefresh = false) }.getOrNull()
+            val sources = StreamSelection.playableSources(info)
+            val chosen = StreamSelection.findVersion(sources, remembered) ?: sources.firstOrNull()
+            if (chosen != null) {
+                launchPlayback(item, chosen, sources, info?.playSessionId, startMs)
+            } else {
+                openStreamPicker(item, startMs, autoPickSingle = false)
+            }
+        }
+    }
+
+    private fun openStreamPicker(item: BaseItemDto, startMs: Long, autoPickSingle: Boolean) {
+        closePicker(restoreFocus = false)
+        pickerReturnFocus = WeakReference(binding.shellRoot.findFocus())
+        setBackgroundFocusBlocked(true)
+        val picker = StreamPickerView(
+            inflater = inflater,
+            parent = binding.shellRoot,
+            item = item,
+            initialStartMs = startMs,
+            playingSourceId = null,
+            autoPickSingle = autoPickSingle,
+            canRefresh = canRefreshVersions,
+            syncedQuickFiltersRaw = syncedQuickFiltersRaw,
+            client = phase.client,
+            userId = phase.user.id,
+            prefetchCache = prefetchCache,
+            parentScope = shellScope,
+            onPickSource = { source, allSources, playSessionId, chosenStartMs ->
+                // Preserve pickerReturnFocus so exiting playback lands cleanly back on Details/Home.
+                val returnTarget = pickerReturnFocus
+                closePicker(restoreFocus = false)
+                pickerReturnFocus = returnTarget
+                launchPlayback(item, source, allSources, playSessionId, chosenStartMs)
+            },
+        )
+        activePicker = picker
+        binding.shellRoot.addView(picker.binding.root)
+    }
+
+    private fun closePicker(restoreFocus: Boolean = true) {
+        val cur = activePicker ?: return
+        activePicker = null
+        binding.shellRoot.removeView(cur.binding.root)
+        cur.destroy()
+        setBackgroundFocusBlocked(false)
+        val saved = pickerReturnFocus?.get()?.takeIf { it.isAttachedToWindow }
+        pickerReturnFocus = null
+        if (restoreFocus && saved?.requestFocus() != true) {
+            activeDetails?.focusDefault() ?: homeScreen.focusCurrentContent()
+        }
+    }
+
+    /** Prevents TV D-pad focus from escaping behind the modal StreamPickerView scrim while loading/empty. */
+    private fun setBackgroundFocusBlocked(blocked: Boolean) {
+        val mode = if (blocked) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
+        binding.shellContent.descendantFocusability = mode
+        binding.navRail.descendantFocusability = mode
+        activeDetails?.binding?.root?.descendantFocusability = mode
+    }
+
+    private fun launchPlayback(
+        item: BaseItemDto,
+        source: MediaSourceDto,
+        allSources: List<MediaSourceDto>,
+        playSessionId: String?,
+        startMs: Long,
+    ) {
+        val cfg = phase.user.configuration
+        val audioLangs = cfg?.audioLanguagePreference?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val subLangs = cfg?.subtitleLanguagePreference?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val subMode = when (cfg?.subtitleMode?.lowercase()) {
+            "always" -> SubtitleMode.ALWAYS
+            "smart" -> SubtitleMode.SMART
+            "onlyforced", "forced" -> SubtitleMode.FORCED
+            "none" -> SubtitleMode.NONE
+            else -> SubtitleMode.DEFAULT
+        }
+        onStartPlayback(
+            PlaybackLaunchRequest(
+                item = item,
+                source = source,
+                allSources = allSources,
+                playSessionId = playSessionId,
+                startMs = startMs,
+                client = phase.client,
+                userId = phase.user.id,
+                streamsItself = phase.info.stock,
+                audioLanguages = audioLangs,
+                subtitleLanguages = subLangs,
+                subtitleMode = subMode,
+            ),
+        )
+    }
+
     private fun openDetails(item: BaseItemDto) {
+        autoPlayJob?.cancel()
+        autoPlayJob = null
+        closePicker(restoreFocus = false)
         if (activeDetails == null) {
             homeReturnFocus = WeakReference(binding.shellRoot.findFocus())
             homeScreen.binding.root.visibility = View.GONE
@@ -174,17 +341,9 @@ class TvShellView(
             client = phase.client,
             userId = phase.user.id,
             prefetchCache = prefetchCache,
+            apiCache = app.apiCache,
             parentScope = shellScope,
-            onPlayItem = { target, startMs ->
-                val cached = prefetchCache.peek(target.id)
-                val count = cached?.mediaSources?.size
-                val msg = if (count != null) {
-                    "${target.displayTitle}: $count streams prefetched (Playback arrives in Checkpoint 4)"
-                } else {
-                    "${target.displayTitle} (Playback arrives in Checkpoint 4; start=${startMs / 1000}s)"
-                }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            },
+            onPlayItem = ::handlePlayRequest,
             onOpenItem = ::openDetails,
             onWatchStateChanged = { itemId, played, isFav ->
                 homeScreen.applyWatchStateChange(itemId, played, isFav)
@@ -202,6 +361,8 @@ class TvShellView(
     }
 
     private fun popTopDetails() {
+        autoPlayJob?.cancel()
+        autoPlayJob = null
         detachActiveDetails()
         if (detailsHistory.isNotEmpty()) {
             detailsHistory.removeAt(detailsHistory.lastIndex)

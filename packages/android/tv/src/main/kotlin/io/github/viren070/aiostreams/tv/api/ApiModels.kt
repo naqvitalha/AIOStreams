@@ -79,11 +79,19 @@ data class ServerInfo(
 }
 
 @Serializable
+data class UserConfigurationDto(
+    @SerialName("AudioLanguagePreference") val audioLanguagePreference: String? = null,
+    @SerialName("SubtitleLanguagePreference") val subtitleLanguagePreference: String? = null,
+    @SerialName("SubtitleMode") val subtitleMode: String? = null,
+)
+
+@Serializable
 data class UserDto(
     @SerialName("Id") val id: String = "",
     @SerialName("Name") val name: String = "",
     @SerialName("PrimaryImageTag") val primaryImageTag: String? = null,
     @SerialName("HasPassword") val hasPassword: Boolean = false,
+    @SerialName("Configuration") val configuration: UserConfigurationDto? = null,
     val aiostreams: AiostreamsUserExt? = null,
 )
 

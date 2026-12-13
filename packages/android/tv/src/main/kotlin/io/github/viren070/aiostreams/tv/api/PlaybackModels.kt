@@ -38,18 +38,34 @@ data class SourceAiostreamsExt(
     val id: String? = null,
     val name: String? = null,
     val description: String? = null,
+    val filename: String? = null,
+    val folderName: String? = null,
     val resolution: String? = null,
     val quality: String? = null,
     val encode: String? = null,
     val size: Long? = null,
     val bingeGroup: String? = null,
+    val release: String? = null,
+    val service: String? = null,
     val addon: String? = null,
+    val indexer: String? = null,
+    val releaseGroup: String? = null,
     val cached: Boolean? = null,
     val visualTags: List<String> = emptyList(),
     val audioTags: List<String> = emptyList(),
+    val audioChannels: List<String> = emptyList(),
     val languages: List<String> = emptyList(),
+    val editions: List<String> = emptyList(),
+    val seMatched: List<String> = emptyList(),
+    val rseMatched: List<String> = emptyList(),
+    val regexMatched: List<String> = emptyList(),
+    val rankedRegexMatched: List<String> = emptyList(),
+    val seadex: String? = null,
     val proxied: Boolean? = null,
     val type: String? = null,
+    val index: Int? = null,
+    val externalUrl: String? = null,
+    val ytId: String? = null,
 )
 
 @Serializable
@@ -109,4 +125,26 @@ data class PlaybackInfoRequest(
     @SerialName("SkipSubtitles") val skipSubtitles: Boolean? = null,
     @SerialName("AllVersions") val allVersions: Boolean = true,
     @SerialName("EnableRequiredHttpHeaders") val enableRequiredHttpHeaders: Boolean = true,
+)
+
+@Serializable
+data class PlaybackReportBody(
+    @SerialName("ItemId") val itemId: String,
+    @SerialName("MediaSourceId") val mediaSourceId: String,
+    @SerialName("PlaySessionId") val playSessionId: String? = null,
+    @SerialName("PositionTicks") val positionTicks: Long,
+    @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
+    @SerialName("IsPaused") val isPaused: Boolean,
+    @SerialName("AudioStreamIndex") val audioStreamIndex: Int? = null,
+    @SerialName("SubtitleStreamIndex") val subtitleStreamIndex: Int? = null,
+    @SerialName("CanSeek") val canSeek: Boolean = true,
+    @SerialName("PlayMethod") val playMethod: String = "DirectPlay",
+    @SerialName("EventName") val eventName: String? = null,
+)
+
+@Serializable
+data class UserDataUpdateBody(
+    @SerialName("PlaybackPositionTicks") val playbackPositionTicks: Long,
+    @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
+    @SerialName("LastPlayedDate") val lastPlayedDate: String? = null,
 )

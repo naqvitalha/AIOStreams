@@ -67,10 +67,17 @@ class EpisodeCardsAdapter(
     private val client: JellyfinClient,
     private val onFocused: (BaseItemDto) -> Unit,
     private val onClick: (BaseItemDto) -> Unit,
+    private val onLongClick: (BaseItemDto) -> Unit = onClick,
 ) : ListAdapter<BaseItemDto, EpisodeCardsAdapter.Holder>(ItemDiff) {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
-        Holder(ItemEpisodeCardBinding.inflate(LayoutInflater.from(parent.context), parent, false), client, onFocused, onClick)
+        Holder(
+            ItemEpisodeCardBinding.inflate(LayoutInflater.from(parent.context), parent, false),
+            client,
+            onFocused,
+            onClick,
+            onLongClick,
+        )
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         holder.bind(getItem(position))
@@ -85,6 +92,7 @@ class EpisodeCardsAdapter(
         private val client: JellyfinClient,
         private val onFocused: (BaseItemDto) -> Unit,
         private val onClick: (BaseItemDto) -> Unit,
+        private val onLongClick: (BaseItemDto) -> Unit,
     ) : RecyclerView.ViewHolder(binding.root) {
         private var current: BaseItemDto? = null
         private var loadedUrl: String? = URL_UNSET
@@ -103,6 +111,11 @@ class EpisodeCardsAdapter(
                 if (hasFocus) current?.let(onFocused)
             }
             binding.episodeRoot.setOnClickListener { current?.let(onClick) }
+            binding.episodeRoot.setOnLongClickListener {
+                val ep = current ?: return@setOnLongClickListener false
+                onLongClick(ep)
+                true
+            }
         }
 
         fun bind(ep: BaseItemDto) {

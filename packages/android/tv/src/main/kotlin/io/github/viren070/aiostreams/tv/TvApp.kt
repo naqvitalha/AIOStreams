@@ -10,6 +10,12 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowHardware
 import coil3.request.allowRgb565
 import io.github.viren070.aiostreams.logs.AppLog
+import io.github.viren070.aiostreams.tv.data.ApiCache
+import io.github.viren070.aiostreams.tv.data.LastVersionStore
+import io.github.viren070.aiostreams.tv.data.PendingStopStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -27,6 +33,14 @@ class TvApp : Application(), SingletonImageLoader.Factory {
 
     @Volatile
     private var createdImageLoader: ImageLoader? = null
+
+    /** Process-lifetime IO scope for final playback-stop reports and async preference writes. */
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Single shared store across browse/details and playback (avoids split-brain cache). */
+    val lastVersionStore: LastVersionStore by lazy { LastVersionStore(this, appScope) }
+    val pendingStopStore: PendingStopStore by lazy { PendingStopStore(this) }
+    val apiCache: ApiCache by lazy { ApiCache(cacheDir, appScope) }
 
     /** Single shared HTTP client for API calls and artwork; created lazily on first use. */
     val httpClient: OkHttpClient by lazy {
@@ -74,6 +88,7 @@ class TvApp : Application(), SingletonImageLoader.Factory {
 
     fun clearImageMemoryCache() {
         createdImageLoader?.memoryCache?.clear()
+        apiCache.evictMemory()
     }
 
     @Suppress("DEPRECATION") // API 30 Fire TV still dispatches TRIM_MEMORY_RUNNING_LOW under foreground memory pressure.

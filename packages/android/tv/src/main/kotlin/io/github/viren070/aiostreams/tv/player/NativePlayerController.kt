@@ -1,0 +1,769 @@
+package io.github.viren070.aiostreams.tv.player
+
+import android.app.Activity
+import android.app.ActivityManager
+import android.content.ComponentName
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
+import androidx.core.view.children
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import io.github.viren070.aiostreams.exoplayer.ExoEngine
+import io.github.viren070.aiostreams.logs.AppLog
+import io.github.viren070.aiostreams.mpv.MpvEngine
+import io.github.viren070.aiostreams.playback.Change
+import io.github.viren070.aiostreams.playback.Engine
+import io.github.viren070.aiostreams.playback.LoadRequest
+import io.github.viren070.aiostreams.playback.NowPlayingItem
+import io.github.viren070.aiostreams.playback.PlayerChapter
+import io.github.viren070.aiostreams.playback.PlayerSettings
+import io.github.viren070.aiostreams.playback.PlayerState
+import io.github.viren070.aiostreams.playback.PlayerTrack
+import io.github.viren070.aiostreams.playback.SessionPlayer
+import io.github.viren070.aiostreams.playback.Sound
+import io.github.viren070.aiostreams.playback.SubtitleLine
+import io.github.viren070.aiostreams.playback.SubtitleMode
+import io.github.viren070.aiostreams.tv.TvApp
+import io.github.viren070.aiostreams.tv.api.BaseItemDto
+import io.github.viren070.aiostreams.tv.api.JellyfinClient
+import io.github.viren070.aiostreams.tv.api.MediaSourceDto
+import io.github.viren070.aiostreams.tv.api.suspendRunCatching
+import io.github.viren070.aiostreams.tv.data.PlaybackPositionSnapshot
+import io.github.viren070.aiostreams.tv.data.PlaybackReporter
+import io.github.viren070.aiostreams.tv.data.StreamSelection
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.util.concurrent.atomic.AtomicLong
+
+data class PlaybackLaunchRequest(
+    val item: BaseItemDto,
+    val source: MediaSourceDto,
+    val allSources: List<MediaSourceDto>,
+    val playSessionId: String?,
+    val startMs: Long,
+    val client: JellyfinClient,
+    val userId: String,
+    val streamsItself: Boolean,
+    val audioLanguages: List<String> = emptyList(),
+    val subtitleLanguages: List<String> = emptyList(),
+    val subtitleMode: SubtitleMode = SubtitleMode.DEFAULT,
+    val onStopped: ((itemId: String, positionMs: Long, durationMs: Long, finished: Boolean) -> Unit)? = null,
+) {
+    val isLive: Boolean get() = item.type == "TvChannel" || item.type == "Program"
+}
+
+data class NativePlaybackState(
+    val active: Boolean = false,
+    val title: String = "",
+    val subtitle: String = "",
+    val engineName: String = ENGINE_EXO,
+    val sourceId: String? = null,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val paused: Boolean = false,
+    val buffering: Boolean = false,
+    val started: Boolean = false,
+    val error: String? = null,
+    val failoverMessage: String? = null,
+    val tracks: List<PlayerTrack> = emptyList(),
+    val chapters: List<PlayerChapter> = emptyList(),
+    val activeAudioId: String? = null,
+    val activeSubtitleId: String? = null,
+) {
+    companion object {
+        const val ENGINE_AUTO = "auto"
+        const val ENGINE_EXO = "exoplayer"
+        const val ENGINE_MPV = "mpv"
+    }
+}
+
+/**
+ * Pure-native video playback controller (zero WebView / zero JSON bridge).
+ * Lazily instantiates ExoPlayer or mpv ONLY during playback and releases them fully on stop()
+ * so browsing stays ultra-light on 1.63 GB Fire TV Sticks.
+ */
+class NativePlayerController(
+    private val activity: Activity,
+    private val videoStage: FrameLayout,
+    private val scope: CoroutineScope,
+) {
+    private val app = activity.applicationContext as TvApp
+    private val appContext = app.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private val prefs by lazy { appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+
+    private val _uiState = MutableStateFlow(NativePlaybackState())
+    val uiState: StateFlow<NativePlaybackState> = _uiState.asStateFlow()
+
+    val isActive: Boolean get() = _uiState.value.active
+    val currentLaunch: PlaybackLaunchRequest? get() = currentRequest
+
+    /** Monotonic generation incremented on every engine swap / load / stop to drop stale async callbacks. */
+    private val loadGen = AtomicLong(0L)
+
+    private var engineChoice: String = NativePlaybackState.ENGINE_AUTO
+    private var activeEngineName: String? = null
+    private var engine: Engine? = null
+    private var engineState = PlayerState()
+    private var currentRequest: PlaybackLaunchRequest? = null
+    private var reporter: PlaybackReporter? = null
+    private var resolveJob: Job? = null
+    private var stallJob: Job? = null
+
+    private val failedSourceIds = HashSet<String>()
+    private var reopenedAfterStart = false
+    private var finishedEof = false
+    private var lastPositionEmitUptime = 0L
+
+    private val playerWindow = TvPlayerWindow(activity)
+    private val frameRates = TvFrameRateMatch(
+        activity = activity,
+        hold = {
+            val wasPlaying = isActive && engineState.paused == false
+            if (wasPlaying) setPaused(true)
+            wasPlaying
+        },
+        resume = {
+            if (isActive) setPaused(false)
+        },
+    )
+
+    private var audioFocus: TvAudioFocus? = null
+    private var passthrough: TvPassthrough? = null
+    private var sessionPlayer: SessionPlayer? = null
+    private var mediaControllerFuture: ListenableFuture<MediaController>? = null
+
+    private val streamCacheMb: Int by lazy {
+        val am = appContext.getSystemService(ActivityManager::class.java)
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        // On <= 2.2 GB RAM Fire Sticks, cap native stream buffer to 40 MB (vs default 96 MB) to prevent lmkd kills.
+        if (memInfo.totalMem in 1L..LOW_RAM_THRESHOLD_BYTES) LOW_RAM_CACHE_MB else 0
+    }
+
+    private var playerSettings = PlayerSettings(
+        hardwareDecoding = true,
+        audioChannels = "auto",
+        passthrough = DEFAULT_PASSTHROUGH,
+        passthroughAuto = true,
+        audioDelayMs = 0.0,
+        cacheMb = 0,
+        gpuSubtitles = true,
+    )
+    private var dolbyVision = true
+    private var tunneling = false
+    private var sound = Sound()
+
+    fun isHdmiRelinking(): Boolean = frameRates.relinking()
+
+    fun flushPendingStops(client: JellyfinClient, userId: String) {
+        scope.launch {
+            runCatching { app.pendingStopStore.flush(client, userId) }
+        }
+    }
+
+    fun play(request: PlaybackLaunchRequest) {
+        // Reclaim browse artwork & API RAM before ExoPlayer/mpv allocate 4K decoder buffers.
+        app.clearImageMemoryCache()
+
+        resolveJob?.cancel()
+        stopReporterOnly()
+        stallJob?.cancel()
+        failedSourceIds.clear()
+        reopenedAfterStart = false
+        finishedEof = false
+        currentRequest = request
+        app.lastVersionStore.put(request.item.id, StreamSelection.lastVersionOf(request.source))
+
+        engineChoice = prefs.getString(KEY_ENGINE, NativePlaybackState.ENGINE_AUTO)
+            ?.takeIf { it in setOf(NativePlaybackState.ENGINE_AUTO, NativePlaybackState.ENGINE_EXO, NativePlaybackState.ENGINE_MPV) }
+            ?: NativePlaybackState.ENGINE_AUTO
+        frameRates.enabled = prefs.getBoolean(KEY_FRAME_RATE, false)
+        playerSettings = playerSettings.copy(cacheMb = streamCacheMb)
+
+        ensureHardwareHooks()
+        val initialEngine = preferredEngine()
+        startSource(request, request.source, request.startMs, targetEngine = initialEngine, failoverNotice = null)
+    }
+
+    /** Switches to another stream mid-playback, keeping refreshed source list and playSessionId. */
+    fun switchSource(
+        source: MediaSourceDto,
+        allSources: List<MediaSourceDto>? = null,
+        playSessionId: String? = null,
+    ) {
+        val req = currentRequest ?: return
+        val resumeMs = if (req.isLive) 0L else _uiState.value.positionMs.takeIf { it > 0L } ?: req.startMs
+        val updated = req.copy(
+            source = source,
+            allSources = allSources?.takeIf { it.isNotEmpty() } ?: req.allSources,
+            playSessionId = playSessionId ?: req.playSessionId,
+            startMs = resumeMs,
+        )
+        play(updated)
+    }
+
+    fun togglePause() {
+        if (!isActive) return
+        setPaused(!_uiState.value.paused)
+    }
+
+    fun setPaused(paused: Boolean) {
+        if (!isActive) return
+        engine?.change(Change(paused = paused))
+    }
+
+    fun seekBy(deltaMs: Long) {
+        if (!isActive) return
+        val cur = _uiState.value
+        val maxMs = cur.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+        seekTo((cur.positionMs + deltaMs).coerceIn(0L, maxMs))
+    }
+
+    fun seekTo(positionMs: Long, snapMs: Double = 0.0) {
+        if (!isActive) return
+        engine?.seek(positionMs.toDouble(), snapMs)
+    }
+
+    fun retryCurrent() {
+        val req = currentRequest ?: return
+        val pos = if (req.isLive) 0L else _uiState.value.positionMs.takeIf { _uiState.value.started && it > 0L } ?: req.startMs
+        reopenedAfterStart = false
+        val eng = activeEngineName ?: preferredEngine()
+        startSource(req, req.source, pos, targetEngine = eng, failoverNotice = null)
+    }
+
+    fun switchEngine(targetEngine: String) {
+        val req = currentRequest ?: return
+        if (targetEngine != NativePlaybackState.ENGINE_EXO && targetEngine != NativePlaybackState.ENGINE_MPV) return
+        val pos = if (req.isLive) 0L else _uiState.value.positionMs.takeIf { _uiState.value.started && it > 0L } ?: req.startMs
+        startSource(req, req.source, pos, targetEngine = targetEngine, failoverNotice = "Switched to ${engineLabel(targetEngine)}")
+    }
+
+    fun stop(notifyStopped: Boolean = true) {
+        loadGen.incrementAndGet()
+        val req = currentRequest
+        val posMs = _uiState.value.positionMs
+        val durMs = _uiState.value.durationMs
+        val wasFinished = finishedEof
+
+        resolveJob?.cancel()
+        resolveJob = null
+        stallJob?.cancel()
+        stallJob = null
+        stopReporterOnly()
+        currentRequest = null
+        engineState = PlayerState()
+
+        // Release engine & session completely on stop() so zero decoder/libmpv RAM lingers during browse.
+        releaseEngineLocked()
+        releaseHardwareHooks()
+        frameRates.restore()
+        playerWindow.keepAwake(false)
+        playerWindow.setImmersive(false)
+        main.removeCallbacksAndMessages(null)
+
+        _uiState.value = NativePlaybackState(active = false)
+        if (notifyStopped && req != null) {
+            req.onStopped?.invoke(req.item.id, posMs, durMs, wasFinished)
+        }
+    }
+
+    fun onActivityStop() {
+        if (isActive && !_uiState.value.paused) {
+            setPaused(true)
+        }
+    }
+
+    fun release() {
+        stop(notifyStopped = false)
+        frameRates.release()
+    }
+
+    private fun startSource(
+        req: PlaybackLaunchRequest,
+        source: MediaSourceDto,
+        startMs: Long,
+        targetEngine: String,
+        failoverNotice: String?,
+    ) {
+        val gen = loadGen.incrementAndGet()
+        resolveJob?.cancel()
+        stopReporterOnly()
+        stallJob?.cancel()
+        engineState = PlayerState()
+        finishedEof = false
+        lastPositionEmitUptime = 0L
+
+        currentRequest = req.copy(source = source)
+        val title = req.item.displayTitle
+        val subtitle = req.item.episodeSubtitle.orEmpty()
+        _uiState.value = NativePlaybackState(
+            active = true,
+            title = title,
+            subtitle = subtitle,
+            engineName = targetEngine,
+            sourceId = source.id,
+            positionMs = if (req.isLive) 0L else startMs,
+            durationMs = if (req.isLive) 0L else ((source.runTimeTicks ?: req.item.runTimeTicks) ?: 0L) / PlaybackReporter.TICKS_PER_MS,
+            paused = false,
+            buffering = true,
+            started = false,
+            error = null,
+            failoverMessage = failoverNotice,
+        )
+
+        sessionPlayer?.onState(PlayerState(idle = false, paused = false, buffering = true, positionMs = startMs.toDouble()))
+        sessionPlayer?.setItem(
+            NowPlayingItem(
+                title = title,
+                subtitle = subtitle.takeIf { it.isNotEmpty() },
+                artwork = null,
+                previous = false,
+                next = false,
+                pip = false,
+                background = false,
+            ),
+        )
+
+        showVideo(true)
+        playerWindow.setImmersive(true)
+        playerWindow.keepAwake(true)
+
+        val directHttp = !req.streamsItself &&
+            !source.path.isNullOrBlank() &&
+            source.path.startsWith("http", ignoreCase = true)
+
+        if (directHttp) {
+            // Fast path: direct HTTP(S) URL already present — start immediately while registering sourceId in background.
+            loadIntoEngine(gen, req, source, req.playSessionId, startMs, targetEngine)
+            resolveJob = scope.launch {
+                val resolved = suspendRunCatching {
+                    req.client.playbackInfo(req.userId, req.item.id, sourceId = source.id, skipSubtitles = true)
+                }.getOrNull() ?: return@launch
+                if (loadGen.get() == gen && resolved.playSessionId != null) {
+                    currentRequest = currentRequest?.copy(playSessionId = resolved.playSessionId)
+                }
+            }
+        } else {
+            // Server-streamed or unresolved source: call named-source PlaybackInfo first for URL/headers/session.
+            resolveJob = scope.launch {
+                val resolvedInfo = suspendRunCatching {
+                    req.client.playbackInfo(req.userId, req.item.id, sourceId = source.id, skipSubtitles = true)
+                }.getOrNull()
+                if (loadGen.get() != gen) return@launch
+                val resolvedSource = resolvedInfo?.mediaSources?.firstOrNull { it.id == source.id } ?: source
+                val sessionId = resolvedInfo?.playSessionId ?: req.playSessionId
+                currentRequest = currentRequest?.copy(source = resolvedSource, playSessionId = sessionId)
+                loadIntoEngine(gen, req, resolvedSource, sessionId, startMs, targetEngine)
+            }
+        }
+    }
+
+    private fun loadIntoEngine(
+        gen: Long,
+        req: PlaybackLaunchRequest,
+        source: MediaSourceDto,
+        playSessionId: String?,
+        startMs: Long,
+        targetEngine: String,
+    ) {
+        if (loadGen.get() != gen) return
+        ensureEngine(targetEngine, gen)
+
+        val url = StreamSelection.directUrl(req.client, req.item.id, source, req.streamsItself)
+        val headers = StreamSelection.requiredHeaders(source)
+        val load = LoadRequest(
+            url = url,
+            headers = headers,
+            startMs = if (req.isLive) 0.0 else startMs.toDouble(),
+            live = req.isLive,
+            append = false,
+            audioLanguages = req.audioLanguages,
+            subtitleLanguages = req.subtitleLanguages,
+            subtitleMode = req.subtitleMode,
+        )
+
+        reporter = PlaybackReporter(
+            client = req.client,
+            userId = req.userId,
+            itemId = req.item.id,
+            mediaSourceId = source.id,
+            playSessionId = playSessionId,
+            live = req.isLive,
+            scope = scope,
+            stopScope = app.appScope,
+            pendingStore = app.pendingStopStore,
+            positionProvider = {
+                val s = _uiState.value
+                PlaybackPositionSnapshot(
+                    positionMs = s.positionMs.toDouble(),
+                    durationMs = s.durationMs.toDouble(),
+                    paused = s.paused,
+                )
+            },
+        )
+
+        AppLog.i(TAG, "load engine=$activeEngineName live=${req.isLive} startMs=$startMs sourceId=${source.id}")
+        engine?.load(load)
+        // Critical: ExoEngine defaults playWhenReady=false and MpvEngine keeps prior pause state across loads.
+        engine?.change(Change(paused = false))
+    }
+
+    private fun ensureHardwareHooks() {
+        if (audioFocus == null) {
+            audioFocus = TvAudioFocus(
+                context = appContext,
+                pause = { setPaused(true) },
+                resume = { setPaused(false) },
+                expectedDrop = frameRates::relinking,
+            )
+        }
+        if (passthrough == null) {
+            passthrough = TvPassthrough(appContext) { applySettingsToEngine() }
+        }
+        if (sessionPlayer == null) {
+            val sp = SessionPlayer(::onMediaSessionCommand)
+            sp.addListener(
+                object : Player.Listener {
+                    override fun onEvents(player: Player, events: Player.Events) {
+                        val playing = sp.playWhenReady && sp.playbackState != Player.STATE_IDLE
+                        playerWindow.keepAwake(playing)
+                        audioFocus?.update(playing)
+                    }
+                },
+            )
+            sessionPlayer = sp
+            TvPlaybackService.player = sp
+            TvPlaybackService.expectedDrop = frameRates::relinking
+            mediaControllerFuture = MediaController.Builder(
+                appContext,
+                SessionToken(appContext, ComponentName(appContext, TvPlaybackService::class.java)),
+            ).buildAsync()
+        }
+    }
+
+    private fun releaseHardwareHooks() {
+        sessionPlayer?.onState(PlayerState(idle = true, paused = true, buffering = false, positionMs = 0.0))
+        sessionPlayer?.setItem(null)
+        mediaControllerFuture?.let { MediaController.releaseFuture(it) }
+        mediaControllerFuture = null
+        TvPlaybackService.player = null
+        TvPlaybackService.expectedDrop = { false }
+        sessionPlayer = null
+        audioFocus?.release()
+        audioFocus = null
+        passthrough?.release()
+        passthrough = null
+    }
+
+    private fun ensureEngine(targetName: String, gen: Long) {
+        if (engine != null && activeEngineName == targetName) {
+            // Re-bind listener to new generation so stale events from prior load are ignored.
+            engine?.start(BoundListener(gen))
+            return
+        }
+        releaseEngineLocked()
+        val created: Engine = if (targetName == NativePlaybackState.ENGINE_MPV) {
+            MpvEngine(appContext)
+        } else {
+            ExoEngine(appContext).also { it.setTunneling(tunneling) }
+        }
+        created.setDolbyVision(dolbyVision)
+        created.setSound(sound)
+        created.setSubtitlesShown(true)
+        videoStage.addView(created.createView(activity), MATCH_PARENT, MATCH_PARENT)
+        engine = created
+        activeEngineName = targetName
+        created.start(BoundListener(gen))
+        applySettingsToEngine()
+        showVideo(isActive)
+    }
+
+    /** Removes SurfaceViews BEFORE engine.release() so MpvEngine detaches EGL cleanly without blocking 2s. */
+    private fun releaseEngineLocked() {
+        val old = engine
+        engine = null
+        activeEngineName = null
+        showVideo(false)
+        videoStage.removeAllViews()
+        old?.release()
+    }
+
+    private fun applySettingsToEngine() {
+        val e = engine ?: return
+        val effective = if (playerSettings.passthroughAuto && !e.checksOutput) {
+            playerSettings.copy(passthrough = passthrough?.supported(playerSettings.passthrough).orEmpty())
+        } else {
+            playerSettings
+        }
+        e.setSettings(effective)
+    }
+
+    /** Explicit SurfaceView visibility toggle so HDR/last frames never bleed onto browse UI. */
+    private fun showVideo(shown: Boolean) {
+        val vis = if (shown) View.VISIBLE else View.GONE
+        videoStage.visibility = vis
+        surfaces(videoStage).forEach { it.visibility = vis }
+    }
+
+    private fun surfaces(view: View): Sequence<SurfaceView> = when (view) {
+        is SurfaceView -> sequenceOf(view)
+        is ViewGroup -> view.children.flatMap(::surfaces)
+        else -> emptySequence()
+    }
+
+    private fun onMediaSessionCommand(message: JsonObject) {
+        val key = message["key"]?.jsonObject ?: return
+        when (key["action"]?.jsonPrimitive?.contentOrNull) {
+            "play" -> setPaused(false)
+            "pause" -> setPaused(true)
+            "stop" -> stop()
+            "seek" -> key["position"]?.jsonPrimitive?.doubleOrNull?.let { seekTo(it.toLong()) }
+        }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
+    }
+
+    /** Listener bound to a specific [gen] so late callbacks from superseded engines/loads are dropped. */
+    private inner class BoundListener(private val gen: Long) : Engine.Listener {
+
+        override fun onState(state: PlayerState) = runOnMain {
+            if (loadGen.get() != gen || !isActive) return@runOnMain
+            val prevPaused = engineState.paused
+            engineState = engineState.then(state)
+            sessionPlayer?.onState(state)
+
+            val cur = _uiState.value
+            val nextPaused = engineState.paused ?: cur.paused
+            val nextBuffering = engineState.buffering ?: cur.buffering
+            val nextPos = engineState.positionMs?.toLong()?.coerceAtLeast(0L) ?: cur.positionMs
+            val nextDur = engineState.durationMs?.toLong()?.takeIf { it > 0L } ?: cur.durationMs
+            val nextAudio = if (state.audio != null) state.audio?.id else cur.activeAudioId
+            val nextSub = if (state.subtitle != null) state.subtitle?.id else cur.activeSubtitleId
+
+            val nonPositionChanged =
+                nextPaused != cur.paused ||
+                    nextBuffering != cur.buffering ||
+                    nextDur != cur.durationMs ||
+                    nextAudio != cur.activeAudioId ||
+                    nextSub != cur.activeSubtitleId
+
+            val now = SystemClock.uptimeMillis()
+            val posChangedEnough =
+                (nextPos / 1000L != cur.positionMs / 1000L) ||
+                    (now - lastPositionEmitUptime >= POSITION_THROTTLE_MS)
+
+            if (nonPositionChanged || posChangedEnough) {
+                lastPositionEmitUptime = now
+                _uiState.value = cur.copy(
+                    positionMs = nextPos,
+                    durationMs = nextDur,
+                    paused = nextPaused,
+                    buffering = nextBuffering,
+                    activeAudioId = nextAudio,
+                    activeSubtitleId = nextSub,
+                    error = if (!nextBuffering && cur.started) null else cur.error,
+                    failoverMessage = if (cur.started && !nextBuffering) null else cur.failoverMessage,
+                )
+            }
+
+            if (prevPaused != null && state.paused != null && prevPaused != state.paused) {
+                reporter?.progress(if (state.paused == true) "Pause" else "Unpause")
+            }
+
+            // Only arm stall timer once stream has started; never reset an already-running stall timer on polls.
+            if (cur.started && nextBuffering && !nextPaused && _uiState.value.error == null) {
+                ensureStallWatch(gen)
+            } else if (stallJob != null) {
+                stallJob?.cancel()
+                stallJob = null
+            }
+        }
+
+        override fun onTracks(tracks: List<PlayerTrack>) = runOnMain {
+            if (loadGen.get() != gen || !isActive) return@runOnMain
+            _uiState.value = _uiState.value.copy(tracks = tracks)
+        }
+
+        override fun onChapters(chapters: List<PlayerChapter>) = runOnMain {
+            if (loadGen.get() != gen || !isActive) return@runOnMain
+            _uiState.value = _uiState.value.copy(chapters = chapters)
+        }
+
+        override fun onEvent(name: String) = runOnMain {
+            if (loadGen.get() != gen || !isActive) return@runOnMain
+            sessionPlayer?.onEvent(name)
+            when (name) {
+                "loaded", "restart" -> {
+                    stallJob?.cancel()
+                    stallJob = null
+                    val wasStarted = _uiState.value.started
+                    _uiState.value = _uiState.value.copy(
+                        started = true,
+                        buffering = false,
+                        error = null,
+                        failoverMessage = null,
+                    )
+                    // Start Jellyfin session reporting only once the stream actually loads (never for dead failover tries).
+                    if (!wasStarted) {
+                        reporter?.start()
+                    }
+                }
+            }
+        }
+
+        override fun onVideo(width: Int?, height: Int?, frameRate: Double?) = runOnMain {
+            if (loadGen.get() != gen || !isActive) return@runOnMain
+            if (frameRate != null && frameRate > 0.0) {
+                frameRates.match(frameRate)
+            }
+            if (width != null && height != null) {
+                sessionPlayer?.onVideoSize(width, height)
+            }
+        }
+
+        override fun onSubtitleLines(track: String, lines: List<SubtitleLine>) = Unit
+
+        override fun onUnplayable(error: String) = runOnMain {
+            if (loadGen.get() != gen || !isActive) return@runOnMain
+            AppLog.w(TAG, "engine unplayable ($activeEngineName): $error")
+            if (engineChoice == NativePlaybackState.ENGINE_AUTO && activeEngineName == NativePlaybackState.ENGINE_EXO) {
+                val req = currentRequest ?: return@runOnMain
+                val pos = if (req.isLive) 0L else _uiState.value.positionMs.takeIf { _uiState.value.started && it > 0L } ?: req.startMs
+                AppLog.i(TAG, "falling back ExoPlayer -> mpv at ${pos}ms")
+                startSource(req, req.source, pos, targetEngine = NativePlaybackState.ENGINE_MPV, failoverNotice = "Switched to mpv for compatibility")
+                return@runOnMain
+            }
+            handleStreamFailure(error)
+        }
+
+        override fun onEnded(reason: String, error: String?, cause: String?) = runOnMain {
+            if (loadGen.get() != gen || !isActive) return@runOnMain
+            stallJob?.cancel()
+            stallJob = null
+            when (reason) {
+                "eof" -> {
+                    val cur = _uiState.value
+                    val req = currentRequest
+                    val earlyEof = req != null && !req.isLive &&
+                        cur.durationMs > 0L && (cur.durationMs - cur.positionMs) > EARLY_EOF_THRESHOLD_MS
+                    if (earlyEof) {
+                        AppLog.w(TAG, "early EOF at ${cur.positionMs}/${cur.durationMs}ms; failing over")
+                        handleStreamFailure("The stream ended unexpectedly")
+                    } else {
+                        finishedEof = true
+                        reporter?.markFinished()
+                        stop()
+                    }
+                }
+                "error" -> {
+                    val detail = listOfNotNull(error, cause).joinToString(" — ").ifBlank { "Playback failed" }
+                    handleStreamFailure(detail)
+                }
+            }
+        }
+    }
+
+    private fun ensureStallWatch(gen: Long) {
+        if (stallJob?.isActive == true) return
+        stallJob = scope.launch {
+            delay(STALL_TIMEOUT_MS)
+            if (loadGen.get() != gen) return@launch
+            val s = _uiState.value
+            if (s.active && s.started && s.buffering && !s.paused && s.error == null) {
+                AppLog.w(TAG, "stream stalled for ${STALL_TIMEOUT_MS}ms; failing over")
+                handleStreamFailure("The stream stalled while buffering")
+            }
+        }
+    }
+
+    private fun handleStreamFailure(errorMessage: String) {
+        val req = currentRequest ?: return
+        val curState = _uiState.value
+        val resumePos = if (req.isLive) 0L else curState.positionMs.takeIf { curState.started && it > 0L } ?: req.startMs
+
+        // If the stream already played and dropped mid-way, reopen it once before switching streams.
+        if (curState.started && !reopenedAfterStart) {
+            reopenedAfterStart = true
+            AppLog.i(TAG, "failover: reopening stream once at ${resumePos}ms")
+            startSource(
+                req,
+                req.source,
+                resumePos,
+                targetEngine = activeEngineName ?: preferredEngine(),
+                failoverNotice = "Reconnecting stream…",
+            )
+            return
+        }
+
+        failedSourceIds += req.source.id
+        val next = StreamSelection.nextFailoverVersion(req.allSources, req.source, failedSourceIds)
+        if (next != null) {
+            reopenedAfterStart = false
+            app.lastVersionStore.put(req.item.id, StreamSelection.lastVersionOf(next))
+            AppLog.i(TAG, "failover: trying next version ${next.id}")
+            startSource(
+                req.copy(source = next),
+                next,
+                resumePos,
+                // Reset to preferred engine (ExoPlayer in auto mode) for each new stream.
+                targetEngine = preferredEngine(),
+                failoverNotice = "Trying next stream…",
+            )
+            return
+        }
+
+        AppLog.w(TAG, "playback failed with no remaining failover sources: $errorMessage")
+        _uiState.value = curState.copy(
+            buffering = false,
+            error = errorMessage,
+            failoverMessage = null,
+        )
+    }
+
+    private fun preferredEngine(): String =
+        if (engineChoice == NativePlaybackState.ENGINE_MPV) NativePlaybackState.ENGINE_MPV else NativePlaybackState.ENGINE_EXO
+
+    private fun stopReporterOnly() {
+        reporter?.stop()
+        reporter = null
+    }
+
+    private fun engineLabel(name: String): String =
+        if (name == NativePlaybackState.ENGINE_MPV) "mpv" else "ExoPlayer"
+
+    companion object {
+        private const val TAG = "tv-player"
+        private const val PREFS_NAME = "aiostreams_tv_playback"
+        private const val KEY_ENGINE = "engine"
+        private const val KEY_FRAME_RATE = "frame_rate_match"
+        private const val STALL_TIMEOUT_MS = 15_000L
+        private const val EARLY_EOF_THRESHOLD_MS = 30_000L
+        private const val POSITION_THROTTLE_MS = 500L
+        private const val LOW_RAM_THRESHOLD_BYTES = 2_300_000_000L
+        private const val LOW_RAM_CACHE_MB = 40
+        private val DEFAULT_PASSTHROUGH = listOf("ac3", "eac3", "dts", "dts-hd", "truehd")
+    }
+}

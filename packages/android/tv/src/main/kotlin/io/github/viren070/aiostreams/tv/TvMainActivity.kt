@@ -2,6 +2,8 @@ package io.github.viren070.aiostreams.tv
 
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.View
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -9,27 +11,37 @@ import io.github.viren070.aiostreams.tv.data.SessionManager
 import io.github.viren070.aiostreams.tv.data.SessionPhase
 import io.github.viren070.aiostreams.tv.data.SessionStore
 import io.github.viren070.aiostreams.tv.databinding.ActivityTvMainBinding
+import io.github.viren070.aiostreams.tv.player.NativePlayerController
+import io.github.viren070.aiostreams.tv.player.PlaybackLaunchRequest
 import io.github.viren070.aiostreams.tv.ui.auth.LoadingView
 import io.github.viren070.aiostreams.tv.ui.auth.ProfilesView
 import io.github.viren070.aiostreams.tv.ui.auth.ServersView
 import io.github.viren070.aiostreams.tv.ui.auth.SignInView
 import io.github.viren070.aiostreams.tv.ui.auth.UnreachableView
 import io.github.viren070.aiostreams.tv.ui.home.TvShellView
+import io.github.viren070.aiostreams.tv.ui.picker.StreamPickerView
+import io.github.viren070.aiostreams.tv.ui.player.PlayerOverlayView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 
 class TvMainActivity : ComponentActivity() {
 
     private lateinit var binding: ActivityTvMainBinding
     private lateinit var uiScope: CoroutineScope
     private lateinit var session: SessionManager
+    private lateinit var playerController: NativePlayerController
 
     private var activeScreen: Any? = null
     private var readySessionKey: String? = null
     private var lastBackPressMs = 0L
+
+    private var playerOverlay: PlayerOverlayView? = null
+    private var playerStreamPicker: StreamPickerView? = null
+    private var playbackReturnFocus: WeakReference<View>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,6 +52,11 @@ class TvMainActivity : ComponentActivity() {
 
         uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val app = application as TvApp
+        playerController = NativePlayerController(
+            activity = this,
+            videoStage = binding.videoStage,
+            scope = uiScope,
+        )
         session = SessionManager(
             http = app.httpClient,
             store = SessionStore(applicationContext),
@@ -55,6 +72,15 @@ class TvMainActivity : ComponentActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    if (playerStreamPicker != null) {
+                        closePlayerStreamPicker()
+                        return
+                    }
+                    val overlay = playerOverlay
+                    if (overlay != null) {
+                        overlay.handleBack()
+                        return
+                    }
                     val phase = session.phase.value
                     when {
                         phase is SessionPhase.SignIn && phase.needPinFor != null -> {
@@ -83,21 +109,122 @@ class TvMainActivity : ComponentActivity() {
         )
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (playerStreamPicker == null) {
+            val overlay = playerOverlay
+            if (overlay != null && overlay.dispatchKey(event)) {
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onStart() {
         super.onStart()
         session.onForeground()
+        val ready = session.phase.value as? SessionPhase.Ready
+        if (ready != null) {
+            playerController.flushPendingStops(ready.client, ready.user.id)
+        }
     }
 
     override fun onStop() {
+        playerController.onActivityStop()
         session.onBackground()
         super.onStop()
     }
 
     override fun onDestroy() {
+        teardownPlayerOverlay()
+        playerController.release()
         (activeScreen as? TvShellView)?.destroy()
         session.destroy()
         uiScope.cancel()
         super.onDestroy()
+    }
+
+    private fun startPlayback(request: PlaybackLaunchRequest) {
+        playbackReturnFocus = WeakReference(currentFocus)
+        binding.uiContainer.visibility = View.GONE
+        teardownPlayerOverlay()
+
+        val overlay = PlayerOverlayView(
+            inflater = layoutInflater,
+            parent = binding.root,
+            controller = playerController,
+            parentScope = uiScope,
+            onOpenStreamSwitcher = ::openPlayerStreamPicker,
+            onRequestClose = { playerController.stop() },
+        )
+        playerOverlay = overlay
+        binding.root.addView(overlay.binding.root)
+
+        val wrapped = request.copy(
+            onStopped = { itemId, positionMs, durationMs, finished ->
+                request.onStopped?.invoke(itemId, positionMs, durationMs, finished)
+                exitPlaybackUi(itemId, positionMs, durationMs, finished)
+            },
+        )
+        playerController.play(wrapped)
+    }
+
+    private fun openPlayerStreamPicker() {
+        val shell = activeScreen as? TvShellView ?: return
+        val launch = playerController.currentLaunch ?: return
+        closePlayerStreamPicker(restoreOverlay = false)
+        // Hide playerOverlay while picker is open: zero overdraw & prevents D-pad focus bleed.
+        playerOverlay?.binding?.root?.visibility = View.GONE
+        val picker = StreamPickerView(
+            inflater = layoutInflater,
+            parent = binding.root,
+            item = launch.item,
+            initialStartMs = playerController.uiState.value.positionMs,
+            playingSourceId = playerController.uiState.value.sourceId,
+            autoPickSingle = false,
+            canRefresh = shell.canRefreshVersions,
+            syncedQuickFiltersRaw = shell.syncedQuickFiltersRaw,
+            client = shell.phase.client,
+            userId = shell.phase.user.id,
+            prefetchCache = shell.prefetchCache,
+            parentScope = uiScope,
+            onPickSource = { source, allSources, playSessionId, _ ->
+                closePlayerStreamPicker(restoreOverlay = true)
+                playerController.switchSource(source, allSources, playSessionId)
+            },
+        )
+        playerStreamPicker = picker
+        binding.root.addView(picker.binding.root)
+    }
+
+    private fun closePlayerStreamPicker(restoreOverlay: Boolean = true) {
+        val cur = playerStreamPicker ?: return
+        playerStreamPicker = null
+        binding.root.removeView(cur.binding.root)
+        cur.destroy()
+        if (restoreOverlay) {
+            playerOverlay?.binding?.root?.visibility = View.VISIBLE
+            playerOverlay?.onStreamPickerClosed()
+        }
+    }
+
+    private fun exitPlaybackUi(itemId: String, positionMs: Long, durationMs: Long, finished: Boolean) {
+        teardownPlayerOverlay()
+        binding.uiContainer.visibility = View.VISIBLE
+        val shell = activeScreen as? TvShellView
+        shell?.onPlaybackStopped(itemId, positionMs, durationMs, finished)
+        val saved = playbackReturnFocus?.get()?.takeIf { it.isAttachedToWindow }
+        playbackReturnFocus = null
+        if (saved?.requestFocus() != true) {
+            shell?.focusAfterPlayback()
+        }
+    }
+
+    private fun teardownPlayerOverlay() {
+        closePlayerStreamPicker(restoreOverlay = false)
+        val cur = playerOverlay ?: return
+        playerOverlay = null
+        binding.root.removeView(cur.binding.root)
+        cur.destroy()
     }
 
     private fun handleRootBackExit() {
@@ -116,6 +243,9 @@ class TvMainActivity : ComponentActivity() {
 
     private fun renderPhase(phase: SessionPhase) {
         val host = binding.uiContainer
+        if (phase !is SessionPhase.Ready && playerController.isActive) {
+            playerController.stop()
+        }
         when (phase) {
             is SessionPhase.Loading -> {
                 val view = (activeScreen as? LoadingView) ?: LoadingView(layoutInflater, host).also {
@@ -153,14 +283,22 @@ class TvMainActivity : ComponentActivity() {
                     (activeScreen as? TvShellView)?.destroy()
                     activeScreen = null
                     readySessionKey = key
-                    val shell = TvShellView(layoutInflater, host, phase, session, uiScope)
+                    val shell = TvShellView(
+                        inflater = layoutInflater,
+                        parent = host,
+                        phase = phase,
+                        session = session,
+                        parentScope = uiScope,
+                        onStartPlayback = ::startPlayback,
+                    )
                     swapContent(shell, shell.binding.root)
+                    playerController.flushPendingStops(phase.client, phase.user.id)
                 }
             }
         }
     }
 
-    private fun swapContent(holder: Any, view: android.view.View) {
+    private fun swapContent(holder: Any, view: View) {
         if (activeScreen !== holder) {
             (activeScreen as? TvShellView)?.destroy()
         }

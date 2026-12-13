@@ -2,13 +2,24 @@ package io.github.viren070.aiostreams.tv.data
 
 import android.util.LruCache
 import io.github.viren070.aiostreams.tv.api.BaseItemDto
+import io.github.viren070.aiostreams.tv.api.BaseItemQueryResult
 import io.github.viren070.aiostreams.tv.api.JellyfinClient
 import io.github.viren070.aiostreams.tv.api.ServerInfo
 import io.github.viren070.aiostreams.tv.api.suspendRunCatching
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.Serializable
 import java.util.Calendar
 import java.util.TimeZone
+
+@Serializable
+data class HomeSnapshotDto(
+    val resume: List<BaseItemDto> = emptyList(),
+    val nextUp: List<BaseItemDto> = emptyList(),
+    val upcoming: List<BaseItemDto> = emptyList(),
+    val libraries: List<BaseItemDto> = emptyList(),
+)
 
 enum class HomeRowShape { WIDE, POSTER }
 
@@ -123,12 +134,41 @@ class HomeRepository(
     val info: ServerInfo,
     val userId: String,
     val mergeNextUp: Boolean,
+    private val apiCache: ApiCache? = null,
 ) {
+    private val cacheScope = "${client.base}|$userId"
     private val detailsCache = LruCache<String, BaseItemDto>(64)
 
     @Volatile
     var nextUpIds: Set<String> = emptySet()
         private set
+
+    /** Instant disk-cached Home rows (including cached first pages of catalogs) for <100ms startup. */
+    suspend fun loadCachedInitialRows(): List<HomeRow> {
+        val cache = apiCache ?: return emptyList()
+        val snap = cache.read(cacheScope, KEY_HOME_SNAPSHOT, HomeSnapshotDto.serializer()) ?: return emptyList()
+        nextUpIds = snap.nextUp.mapTo(HashSet()) { it.id }
+        val baseRows = buildInitialRows(snap.resume, snap.nextUp, snap.upcoming, snap.libraries)
+        return coroutineScope {
+            baseRows.map { row ->
+                async {
+                    val parentId = row.parentId ?: return@async row
+                    val cachedPage = cache.read(cacheScope, "cat:$parentId", BaseItemQueryResult.serializer())
+                    if (cachedPage != null && cachedPage.items.isNotEmpty()) {
+                        // Keep loadedOnce = false so HomeScreenView still silently refreshes from network.
+                        row.copy(
+                            items = cachedPage.items,
+                            totalCount = cachedPage.totalRecordCount,
+                            loading = false,
+                            loadedOnce = false,
+                        )
+                    } else {
+                        row
+                    }
+                }
+            }.awaitAll()
+        }
+    }
 
     suspend fun loadInitialRows(): List<HomeRow> = coroutineScope {
         val resumeDeferred = async { suspendRunCatching { client.resumeItems(userId).items }.getOrDefault(emptyList()) }
@@ -142,6 +182,23 @@ class HomeRepository(
         val upcoming = upcomingDeferred.await()
         val libraries = HomeRowLogic.shownLibraries(viewsDeferred.await(), info.hasFeature("genreRequired"))
 
+        if (resume.isNotEmpty() || nextUp.isNotEmpty() || upcoming.isNotEmpty() || libraries.isNotEmpty()) {
+            apiCache?.write(
+                cacheScope,
+                KEY_HOME_SNAPSHOT,
+                HomeSnapshotDto.serializer(),
+                HomeSnapshotDto(resume, nextUp, upcoming, libraries),
+            )
+        }
+        buildInitialRows(resume, nextUp, upcoming, libraries)
+    }
+
+    private fun buildInitialRows(
+        resume: List<BaseItemDto>,
+        nextUp: List<BaseItemDto>,
+        upcoming: List<BaseItemDto>,
+        libraries: List<BaseItemDto>,
+    ): List<HomeRow> {
         val rows = ArrayList<HomeRow>(libraries.size + 3)
         val continueItems = HomeRowLogic.mergeContinueAndNextUp(
             resume = resume,
@@ -189,7 +246,7 @@ class HomeRepository(
                 loading = true,
             )
         }
-        rows
+        return rows
     }
 
     suspend fun loadCatalogPage(row: HomeRow, startIndex: Int, limit: Int = 20): Pair<List<BaseItemDto>, Int> {
@@ -204,13 +261,23 @@ class HomeRepository(
             sortBy = sortBy,
             descending = info.stock,
         )
+        if (startIndex == 0 && res.items.isNotEmpty()) {
+            apiCache?.write(cacheScope, "cat:$parentId", BaseItemQueryResult.serializer(), res)
+        }
         return res.items to res.totalRecordCount
     }
 
     suspend fun getItemDetails(itemId: String): BaseItemDto? {
         detailsCache.get(itemId)?.let { return it }
+        apiCache?.read(cacheScope, "item:$itemId", BaseItemDto.serializer())?.let { cached ->
+            detailsCache.put(itemId, cached)
+            return cached
+        }
         val fetched = suspendRunCatching { client.itemDetails(userId, itemId) }.getOrNull()
-        if (fetched != null) detailsCache.put(itemId, fetched)
+        if (fetched != null) {
+            detailsCache.put(itemId, fetched)
+            apiCache?.write(cacheScope, "item:$itemId", BaseItemDto.serializer(), fetched)
+        }
         return fetched
     }
 
@@ -227,5 +294,9 @@ class HomeRepository(
         nextUpIds = n.mapTo(HashSet()) { it.id }
         val merged = HomeRowLogic.mergeContinueAndNextUp(r, if (mergeNextUp) n else emptyList())
         merged to if (mergeNextUp) emptyList() else n
+    }
+
+    private companion object {
+        const val KEY_HOME_SNAPSHOT = "home_snapshot_v1"
     }
 }

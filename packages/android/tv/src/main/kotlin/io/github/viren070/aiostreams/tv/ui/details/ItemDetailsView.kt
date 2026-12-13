@@ -13,11 +13,14 @@ import coil3.request.crossfade
 import coil3.size.Scale
 import io.github.viren070.aiostreams.tv.api.ArtworkUrls
 import io.github.viren070.aiostreams.tv.api.BaseItemDto
+import io.github.viren070.aiostreams.tv.api.BaseItemQueryResult
 import io.github.viren070.aiostreams.tv.api.JellyfinClient
 import io.github.viren070.aiostreams.tv.api.UserItemDataDto
 import io.github.viren070.aiostreams.tv.api.suspendRunCatching
+import io.github.viren070.aiostreams.tv.data.ApiCache
 import io.github.viren070.aiostreams.tv.data.DetailsLogic
 import io.github.viren070.aiostreams.tv.data.StreamPrefetchCache
+import io.github.viren070.aiostreams.tv.data.StreamSelection
 import io.github.viren070.aiostreams.tv.databinding.ViewItemDetailsBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,13 +40,15 @@ class ItemDetailsView(
     private val client: JellyfinClient,
     private val userId: String,
     private val prefetchCache: StreamPrefetchCache,
+    private val apiCache: ApiCache? = null,
     parentScope: CoroutineScope,
-    private val onPlayItem: (item: BaseItemDto, startMs: Long) -> Unit,
+    private val onPlayItem: (item: BaseItemDto, startMs: Long, forcePicker: Boolean) -> Unit,
     private val onOpenItem: (item: BaseItemDto) -> Unit,
     private val onWatchStateChanged: (itemId: String, played: Boolean?, isFavorite: Boolean?) -> Unit,
 ) {
     val binding = ViewItemDetailsBinding.inflate(inflater, parent, false)
     private val context: Context = parent.context
+    private val cacheScope = "${client.base}|$userId"
     private val screenScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.Main.immediate)
 
     private val isOpenedFromEpisode = initialItem.type == "Episode" && !initialItem.seriesId.isNullOrBlank()
@@ -64,10 +69,10 @@ class ItemDetailsView(
         initialItem
     }
 
-    /** The concrete playable target for the primary Play button (the movie, or next-up/selected episode). */
+    /** The concrete playable target for the primary Play button (the movie/channel, or next-up/selected episode). */
     private var primaryPlayable: BaseItemDto? = when {
         targetEpisode != null -> targetEpisode
-        pageItem.type == "Movie" -> pageItem
+        pageItem.type in setOf("Movie", "TvChannel", "Program") -> pageItem
         else -> null
     }
 
@@ -89,7 +94,11 @@ class ItemDetailsView(
         onFocused = ::onEpisodeFocused,
         onClick = { ep ->
             val resumeMs = (ep.userData?.playbackPositionTicks ?: 0L) / 10_000L
-            onPlayItem(ep, resumeMs)
+            onPlayItem(ep, resumeMs, false)
+        },
+        onLongClick = { ep ->
+            val resumeMs = (ep.userData?.playbackPositionTicks ?: 0L) / 10_000L
+            onPlayItem(ep, resumeMs, true)
         },
     )
     private val castAdapter = CastAdapter()
@@ -118,6 +127,33 @@ class ItemDetailsView(
             if (first?.requestFocus() == true) return true
         }
         return binding.detailsRoot.requestFocus()
+    }
+
+    fun applyPlaybackStopped(itemId: String, positionMs: Long, durationMs: Long, finished: Boolean) {
+        val ticks = if (finished) 0L else positionMs.coerceAtLeast(0L) * 10_000L
+        val pct = if (finished) null else if (durationMs > 0L) (positionMs * 100.0) / durationMs else null
+        fun patched(item: BaseItemDto): BaseItemDto {
+            val cur = item.userData ?: UserItemDataDto()
+            return item.copy(
+                userData = cur.copy(
+                    playbackPositionTicks = ticks,
+                    playedPercentage = pct,
+                    played = cur.played || finished,
+                ),
+            )
+        }
+        if (pageItem.id == itemId) {
+            pageItem = patched(pageItem)
+            renderActionStates()
+        }
+        if (primaryPlayable?.id == itemId) {
+            primaryPlayable = patched(primaryPlayable!!)
+            renderPrimaryPlayButton()
+        }
+        val currentEpisodes = episodesAdapter.currentList
+        if (currentEpisodes.any { it.id == itemId }) {
+            episodesAdapter.submitList(currentEpisodes.map { if (it.id == itemId) patched(it) else it })
+        }
     }
 
     fun destroy() {
@@ -187,11 +223,26 @@ class ItemDetailsView(
                 return@setOnClickListener
             }
             val resumeMs = (target.userData?.playbackPositionTicks ?: 0L) / 10_000L
-            onPlayItem(target, resumeMs)
+            onPlayItem(target, resumeMs, false)
+        }
+        binding.btnPlay.setOnLongClickListener {
+            val target = primaryPlayable ?: return@setOnLongClickListener false
+            val resumeMs = (target.userData?.playbackPositionTicks ?: 0L) / 10_000L
+            onPlayItem(target, resumeMs, true)
+            true
         }
         binding.btnRestart.setOnClickListener {
             val target = primaryPlayable ?: return@setOnClickListener
-            onPlayItem(target, 0L)
+            onPlayItem(target, 0L, false)
+        }
+        binding.btnStreams.setOnClickListener {
+            val target = primaryPlayable
+            if (target == null) {
+                Toast.makeText(context, "Loading playable episode…", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val resumeMs = (target.userData?.playbackPositionTicks ?: 0L) / 10_000L
+            onPlayItem(target, resumeMs, true)
         }
         binding.btnWatched.setOnClickListener {
             if (watchedBusy) return@setOnClickListener
@@ -246,19 +297,24 @@ class ItemDetailsView(
 
     private fun loadDetails() {
         screenScope.launch {
+            // Phase 1: Instant load from disk cache on repeat visits.
+            val cachedItem = apiCache?.read(cacheScope, "item:$pageItemId", BaseItemDto.serializer())
+            if (cachedItem != null) {
+                applyFullItem(cachedItem)
+            }
+            if (pageItem.type != "BoxSet") {
+                val cachedSimilar = apiCache?.read(cacheScope, "similar:$pageItemId", BaseItemQueryResult.serializer())?.items.orEmpty()
+                if (cachedSimilar.isNotEmpty()) {
+                    binding.similarSection.visibility = View.VISIBLE
+                    similarAdapter.submitList(cachedSimilar)
+                }
+            }
+
+            // Phase 2: Refresh full item + sections from network in background.
             val full = suspendRunCatching { client.itemDetails(userId, pageItemId) }.getOrNull()
             if (full != null) {
-                pageItem = full
-                if (full.type == "Movie") {
-                    primaryPlayable = full
-                    if (prefetchedPrimaryId != full.id) {
-                        triggerPrimaryPrefetch(full)
-                    }
-                }
-                renderHeader(full)
-                renderActionStates()
-                renderPrimaryPlayButton()
-                renderCast(full)
+                apiCache?.write(cacheScope, "item:$pageItemId", BaseItemDto.serializer(), full)
+                applyFullItem(full)
             }
 
             when (pageItem.type) {
@@ -268,19 +324,47 @@ class ItemDetailsView(
             }
 
             if (pageItem.type != "BoxSet") {
-                val similar = suspendRunCatching { client.similarItems(userId, pageItemId).items }
-                    .getOrDefault(emptyList())
-                if (similar.isNotEmpty()) {
+                val similarRes = suspendRunCatching { client.similarItems(userId, pageItemId) }.getOrNull()
+                if (similarRes != null && similarRes.items.isNotEmpty()) {
+                    apiCache?.write(cacheScope, "similar:$pageItemId", BaseItemQueryResult.serializer(), similarRes)
                     binding.similarSection.visibility = View.VISIBLE
-                    similarAdapter.submitList(similar)
+                    similarAdapter.submitList(similarRes.items)
                 }
             }
         }
     }
 
+    private fun applyFullItem(full: BaseItemDto) {
+        pageItem = full
+        if (full.type in setOf("Movie", "TvChannel", "Program")) {
+            primaryPlayable = full
+            if (prefetchedPrimaryId != full.id) {
+                triggerPrimaryPrefetch(full)
+            }
+        }
+        renderHeader(full)
+        renderActionStates()
+        renderPrimaryPlayButton()
+        renderCast(full)
+    }
+
     private suspend fun loadSeriesData() = coroutineScope {
+        // Phase 1: Instant seasons from disk cache if available.
+        val cachedSeasons = apiCache?.read(cacheScope, "seasons:$pageItemId", BaseItemQueryResult.serializer())?.items.orEmpty()
+        if (cachedSeasons.isNotEmpty()) {
+            seasons = cachedSeasons
+            binding.seasonsSection.visibility = View.VISIBLE
+            seasonsAdapter.submitList(cachedSeasons)
+            val initialSeason = cachedSeasons.firstOrNull { it.id == selectedSeasonId }
+                ?: targetEpisode?.parentIndexNumber?.let { idx -> cachedSeasons.firstOrNull { it.indexNumber == idx } }
+                ?: DetailsLogic.openingSeason(cachedSeasons)
+                ?: cachedSeasons.first()
+            selectSeason(initialSeason)
+        }
+
+        // Phase 2: Revalidate seasons & NextUp from network in parallel.
         val seasonsDeferred = async {
-            suspendRunCatching { client.seasons(userId, pageItemId).items }.getOrDefault(emptyList())
+            suspendRunCatching { client.seasons(userId, pageItemId) }.getOrNull()
         }
         val nextUpDeferred = async {
             if (targetEpisode != null) targetEpisode
@@ -295,19 +379,26 @@ class ItemDetailsView(
             triggerPrimaryPrefetch(nextUp)
         }
 
-        val loadedSeasons = seasonsDeferred.await()
-        seasons = loadedSeasons
-        if (loadedSeasons.isEmpty()) return@coroutineScope
+        val seasonsRes = seasonsDeferred.await()
+        val loadedSeasons = seasonsRes?.items.orEmpty()
+        if (seasonsRes != null && loadedSeasons.isNotEmpty()) {
+            apiCache?.write(cacheScope, "seasons:$pageItemId", BaseItemQueryResult.serializer(), seasonsRes)
+        }
+        val effectiveSeasons = if (loadedSeasons.isNotEmpty()) loadedSeasons else cachedSeasons
+        seasons = effectiveSeasons
+        if (effectiveSeasons.isEmpty()) return@coroutineScope
 
         binding.seasonsSection.visibility = View.VISIBLE
-        seasonsAdapter.submitList(loadedSeasons)
+        seasonsAdapter.submitList(effectiveSeasons)
 
-        val chosen = loadedSeasons.firstOrNull { it.id == selectedSeasonId }
-            ?: loadedSeasons.firstOrNull { it.id == nextUp?.seasonId }
-            ?: targetEpisode?.parentIndexNumber?.let { idx -> loadedSeasons.firstOrNull { it.indexNumber == idx } }
-            ?: DetailsLogic.openingSeason(loadedSeasons)
-            ?: loadedSeasons.first()
-        selectSeason(chosen)
+        val chosen = effectiveSeasons.firstOrNull { it.id == selectedSeasonId }
+            ?: effectiveSeasons.firstOrNull { it.id == nextUp?.seasonId }
+            ?: targetEpisode?.parentIndexNumber?.let { idx -> effectiveSeasons.firstOrNull { it.indexNumber == idx } }
+            ?: DetailsLogic.openingSeason(effectiveSeasons)
+            ?: effectiveSeasons.first()
+        if (chosen.id != selectedSeasonId || episodesAdapter.currentList.isEmpty()) {
+            selectSeason(chosen)
+        }
     }
 
     private fun selectSeason(season: BaseItemDto) {
@@ -315,20 +406,36 @@ class ItemDetailsView(
         seasonsAdapter.setSelectedSeason(season.id)
         episodesJob?.cancel()
         episodesJob = screenScope.launch {
-            val eps = suspendRunCatching { client.episodes(userId, pageItemId, season.id).items }
-                .getOrDefault(emptyList())
-            episodesAdapter.submitList(eps) {
+            val epCacheKey = "eps:$pageItemId:${season.id}"
+            val cachedEps = apiCache?.read(cacheScope, epCacheKey, BaseItemQueryResult.serializer())?.items.orEmpty()
+            if (cachedEps.isNotEmpty()) {
+                applyEpisodes(cachedEps, scrollToTarget = true)
+            }
+
+            val freshRes = suspendRunCatching { client.episodes(userId, pageItemId, season.id) }.getOrNull()
+            if (freshRes != null) {
+                if (freshRes.items.isNotEmpty()) {
+                    apiCache?.write(cacheScope, epCacheKey, BaseItemQueryResult.serializer(), freshRes)
+                }
+                applyEpisodes(freshRes.items, scrollToTarget = cachedEps.isEmpty())
+            }
+        }
+    }
+
+    private fun applyEpisodes(eps: List<BaseItemDto>, scrollToTarget: Boolean) {
+        episodesAdapter.submitList(eps) {
+            if (scrollToTarget) {
                 val scrollTarget = targetEpisode?.id ?: primaryPlayable?.id
                 val targetIdx = if (scrollTarget != null) eps.indexOfFirst { it.id == scrollTarget } else -1
                 (binding.episodesList.layoutManager as? LinearLayoutManager)
                     ?.scrollToPositionWithOffset(targetIdx.coerceAtLeast(0), 0)
             }
-            // If NextUp didn't return an episode (e.g. brand-new show), default Play to E01 and prefetch it!
-            if (primaryPlayable == null && eps.isNotEmpty()) {
-                primaryPlayable = eps.first()
-                renderPrimaryPlayButton()
-                triggerPrimaryPrefetch(eps.first())
-            }
+        }
+        // If NextUp didn't return an episode (e.g. brand-new show), default Play to E01 and prefetch it!
+        if (primaryPlayable == null && eps.isNotEmpty()) {
+            primaryPlayable = eps.first()
+            renderPrimaryPlayButton()
+            triggerPrimaryPrefetch(eps.first())
         }
     }
 
@@ -342,16 +449,24 @@ class ItemDetailsView(
     }
 
     private suspend fun loadCollectionItems() {
-        val items = suspendRunCatching {
+        val cacheKey = "boxset:$pageItemId"
+        val cached = apiCache?.read(cacheScope, cacheKey, BaseItemQueryResult.serializer())?.items.orEmpty()
+        if (cached.isNotEmpty()) {
+            binding.collectionSection.visibility = View.VISIBLE
+            collectionAdapter.submitList(cached)
+        }
+        val res = suspendRunCatching {
             client.catalogItems(
                 userId = userId,
                 parentId = pageItemId,
                 includeItemTypes = null,
                 limit = 60,
                 recursive = false,
-            ).items
-        }.getOrDefault(emptyList())
-        if (items.isNotEmpty()) {
+            )
+        }.getOrNull()
+        val items = res?.items.orEmpty()
+        if (res != null && items.isNotEmpty()) {
+            apiCache?.write(cacheScope, cacheKey, BaseItemQueryResult.serializer(), res)
             binding.collectionSection.visibility = View.VISIBLE
             collectionAdapter.submitList(items) {
                 if (binding.btnPlay.visibility != View.VISIBLE && binding.btnFavourite.visibility != View.VISIBLE) {
@@ -367,7 +482,7 @@ class ItemDetailsView(
         prefetchedPrimaryId = target.id
         val existing = prefetchCache.peek(target.id)
         if (existing != null) {
-            showPrefetchReady(existing.mediaSources.size)
+            showPrefetchReady(StreamSelection.playableSources(existing).size)
             return
         }
         binding.detailsPrefetchStatus.text = "Preloading streams…"
@@ -376,7 +491,7 @@ class ItemDetailsView(
         primaryPrefetchJob = screenScope.launch {
             val res = suspendRunCatching { prefetchCache.getOrFetch(target.id) }.getOrNull()
             if (primaryPlayable?.id == target.id) {
-                showPrefetchReady(res?.mediaSources?.size ?: 0)
+                showPrefetchReady(StreamSelection.playableSources(res).size)
             }
         }
     }
@@ -450,6 +565,7 @@ class ItemDetailsView(
     private fun renderPrimaryPlayButton() {
         val isBoxSet = pageItem.type == "BoxSet"
         binding.btnPlay.visibility = if (isBoxSet) View.GONE else View.VISIBLE
+        binding.btnStreams.visibility = if (isBoxSet) View.GONE else View.VISIBLE
         if (isBoxSet) {
             binding.btnRestart.visibility = View.GONE
             return

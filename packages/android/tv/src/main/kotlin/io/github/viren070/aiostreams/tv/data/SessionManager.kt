@@ -107,15 +107,90 @@ class SessionManager(
         cancelAllJobs()
         _phase.value = SessionPhase.Loading()
         activeJob = scope.launch {
-            val target = withContext(Dispatchers.IO) {
+            val boot = withContext(Dispatchers.IO) {
                 deviceId = store.deviceId()
                 val currentBase = store.currentServerBase()
-                store.savedServers().firstOrNull { it.base == currentBase }
+                val target = store.savedServers().firstOrNull { it.base == currentBase } ?: return@withContext null
+                val stored = store.readCredentials(target.base)
+                val cachedUser = store.readCachedUser(target.base)
+                val cachedRawInfo = store.readCachedServerInfo(target.base)
+                val cachedPrefs = if (cachedUser != null) store.readSyncedPrefs(target.base, cachedUser.id) else emptyMap()
+                BootSnapshot(target, stored, cachedUser, cachedRawInfo, cachedPrefs)
             }
-            if (target != null) {
-                connectToServer(target)
-            } else {
+            if (boot == null) {
                 showServers()
+                return@launch
+            }
+            // Instant cold start: render cached session immediately, then validate & refresh in background.
+            if (boot.stored != null && boot.cachedUser != null && boot.cachedRawInfo != null) {
+                val cachedInfo = ServerInfo.from(boot.cachedRawInfo)
+                JellyfinClient.allowHints(boot.server.base, cachedInfo.hasFeature("clientHints"))
+                val client = newClient(boot.server.base, boot.stored.token)
+                _phase.value = SessionPhase.Ready(
+                    server = boot.server,
+                    info = cachedInfo,
+                    client = client,
+                    user = boot.cachedUser,
+                    syncedPrefs = boot.cachedPrefs,
+                )
+                refreshCachedSession(boot.server, boot.stored, client)
+            } else {
+                connectToServer(boot.server)
+            }
+        }
+    }
+
+    private data class BootSnapshot(
+        val server: SavedServer,
+        val stored: StoredCredentials?,
+        val cachedUser: UserDto?,
+        val cachedRawInfo: io.github.viren070.aiostreams.tv.api.PublicSystemInfo?,
+        val cachedPrefs: Map<String, String>,
+    )
+
+    private fun refreshCachedSession(
+        server: SavedServer,
+        stored: StoredCredentials,
+        client: JellyfinClient,
+    ) {
+        activeJob = scope.launch {
+            try {
+                val (rawInfo, meResult) = coroutineScope {
+                    val infoDef = async { suspendRunCatching { client.publicInfo() }.getOrNull() }
+                    val meDef = async { suspendRunCatching { client.me() } }
+                    infoDef.await() to meDef.await()
+                }
+                val err = meResult.exceptionOrNull()
+                if (err is ApiException && err.status == 401) {
+                    store.clearCredentials(server.base)
+                    val info = rawInfo?.let(ServerInfo::from)
+                        ?: (_phase.value as? SessionPhase.Ready)?.info
+                    if (info == null) {
+                        connectToServer(server)
+                    } else {
+                        openSignIn(server, info, client.withToken(null))
+                    }
+                    return@launch
+                }
+                val me = meResult.getOrNull() ?: return@launch
+                val freshInfo = if (rawInfo != null) {
+                    store.saveServerInfo(server.base, rawInfo)
+                    ServerInfo.from(rawInfo)
+                } else {
+                    (_phase.value as? SessionPhase.Ready)?.info ?: return@launch
+                }
+                JellyfinClient.allowHints(server.base, freshInfo.hasFeature("clientHints"))
+                val updatedServer = server.copy(
+                    name = freshInfo.name?.takeIf { it.isNotBlank() } ?: server.name,
+                    logo = freshInfo.logo ?: server.logo,
+                )
+                store.updateServerLabel(server.base, updatedServer.name, updatedServer.logo)
+                store.saveCredentials(server.base, stored, cachedUser = me)
+                enterReady(updatedServer, freshInfo, client, me)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep cached Ready session usable when offline / transient error.
             }
         }
     }
@@ -224,6 +299,7 @@ class SessionManager(
                     raw to meResult
                 }
                 val info = ServerInfo.from(rawInfo)
+                store.saveServerInfo(server.base, rawInfo)
                 JellyfinClient.allowHints(server.base, info.hasFeature("clientHints"))
                 val updatedServer = server.copy(
                     name = info.name?.takeIf { it.isNotBlank() } ?: server.name,
@@ -234,6 +310,7 @@ class SessionManager(
                 if (stored != null && meUser != null) {
                     val me = meUser.getOrNull()
                     if (me != null) {
+                        store.saveCredentials(server.base, stored, cachedUser = me)
                         enterReady(updatedServer, info, client, me)
                         return@launch
                     }
@@ -497,7 +574,9 @@ class SessionManager(
         )
         val authedClient = newClient(server.base, token)
         // Re-fetch public info with token so per-config branding & feature flags apply.
-        val freshInfo = suspendRunCatching { ServerInfo.from(authedClient.publicInfo()) }.getOrDefault(info)
+        val rawFreshInfo = suspendRunCatching { authedClient.publicInfo() }.getOrNull()
+        if (rawFreshInfo != null) store.saveServerInfo(server.base, rawFreshInfo)
+        val freshInfo = rawFreshInfo?.let(ServerInfo::from) ?: info
         JellyfinClient.allowHints(server.base, freshInfo.hasFeature("clientHints"))
         val updatedServer = server.copy(
             name = freshInfo.name?.takeIf { it.isNotBlank() } ?: server.name,
@@ -537,12 +616,14 @@ class SessionManager(
             val own = async { suspendRunCatching { client.displayPreferences(user.id) }.getOrDefault(emptyMap()) }
             (shared?.await() ?: emptyMap()) to own.await()
         }
+        val mergedPrefs = basePrefs + userPrefs
+        store.saveSyncedPrefs(server.base, user.id, mergedPrefs)
         _phase.value = SessionPhase.Ready(
             server = server,
             info = info,
             client = client,
             user = user,
-            syncedPrefs = basePrefs + userPrefs,
+            syncedPrefs = mergedPrefs,
         )
     }
 
