@@ -44,7 +44,7 @@ class TvHorizontalLayoutManager(
         val parentRight = width - paddingRight
         val childLeft = child.left + rect.left - child.scrollX
         val childRight = childLeft + rect.width()
-        val margin = if (applyMargin) (width * 0.14f).toInt() else 0
+        val margin = if (applyMargin) (width * 0.14f).toInt() else -12
 
         val offScreenLeft = minOf(0, childLeft - (parentLeft + margin))
         val offScreenRight = maxOf(0, childRight - (parentRight - margin))
@@ -177,6 +177,22 @@ class TvVerticalLayoutManager(
     override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
         extraLayoutSpace[0] = 160
         extraLayoutSpace[1] = 160
+    }
+
+    override fun requestChildRectangleOnScreen(
+        parent: RecyclerView,
+        child: View,
+        rect: Rect,
+        immediate: Boolean,
+        focusedChildVisible: Boolean,
+    ): Boolean {
+        val parentTop = paddingTop
+        val parentBottom = height - paddingBottom
+        val childTop = child.top + rect.top - child.scrollY
+        val childBottom = childTop + rect.height()
+        // Never nudge vertical scroll if the row is already visibly on screen (prevents Back misalignment).
+        if (childTop >= parentTop - 16 && childBottom <= parentBottom + 16) return false
+        return super.requestChildRectangleOnScreen(parent, child, rect, immediate, focusedChildVisible)
     }
 
     override fun onInterceptFocusSearch(focused: View, direction: Int): View? {

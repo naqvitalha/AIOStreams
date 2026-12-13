@@ -109,6 +109,10 @@ class ItemDetailsView(
     init {
         setupLists()
         setupButtons()
+        // Reserve the Seasons & Episodes section immediately for Series so Cast/Similar never pop in above it.
+        if (pageItem.type == "Series") {
+            binding.seasonsSection.visibility = View.VISIBLE
+        }
         renderHeader(pageItem)
         renderActionStates()
         renderPrimaryPlayButton()
@@ -362,7 +366,17 @@ class ItemDetailsView(
     }
 
     private suspend fun loadSeriesData() = coroutineScope {
-        // Phase 1: Instant seasons from disk cache if available.
+        // Phase 1: Instant NextUp & seasons from disk cache if available.
+        val cachedNextUp = if (targetEpisode == null) {
+            apiCache?.read(cacheScope, "nextup:$pageItemId", BaseItemDto.serializer())
+        } else {
+            null
+        }
+        if (cachedNextUp != null && primaryPlayable == null) {
+            primaryPlayable = cachedNextUp
+            renderPrimaryPlayButton()
+            triggerPrimaryPrefetch(cachedNextUp)
+        }
         val cachedSeasons = apiCache?.read(cacheScope, "seasons:$pageItemId", BaseItemQueryResult.serializer())?.items.orEmpty()
         if (cachedSeasons.isNotEmpty()) {
             seasons = cachedSeasons
@@ -386,6 +400,7 @@ class ItemDetailsView(
 
         val nextUp = nextUpDeferred.await()
         if (nextUp != null) {
+            apiCache?.write(cacheScope, "nextup:$pageItemId", BaseItemDto.serializer(), nextUp)
             primaryPlayable = nextUp
             renderPrimaryPlayButton()
             // Smart prefetch streams for the Next Up episode the moment the show page opens!
@@ -584,6 +599,7 @@ class ItemDetailsView(
             if (s != null && e != null) "S${if (s < 10) "0$s" else "$s"}E${if (e < 10) "0$e" else "$e"}" else null
         }
         binding.btnPlay.text = when {
+            pageItem.type == "Series" && target == null -> "▶  Loading…"
             hasResume && epCode != null -> "▶  Resume $epCode"
             hasResume -> "▶  Resume"
             epCode != null -> "▶  Play $epCode"

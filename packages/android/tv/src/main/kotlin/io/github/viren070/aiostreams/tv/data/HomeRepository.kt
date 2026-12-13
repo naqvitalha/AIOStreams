@@ -157,7 +157,7 @@ class HomeRepository(
                 val shouldReadEagerly = parentId != null && catalogIdx++ < eagerCatalogLimit
                 async {
                     if (!shouldReadEagerly) return@async row
-                    val cachedPage = cache.read(cacheScope, "cat:${parentId!!}", BaseItemQueryResult.serializer())
+                    val cachedPage = cache.read(cacheScope, "cat:$parentId", BaseItemQueryResult.serializer())
                     if (cachedPage != null && cachedPage.items.isNotEmpty()) {
                         // Keep loadedOnce = false so HomeScreenView still silently refreshes from network.
                         row.copy(

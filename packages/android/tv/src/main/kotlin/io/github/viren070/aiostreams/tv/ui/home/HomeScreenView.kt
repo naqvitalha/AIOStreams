@@ -80,6 +80,25 @@ class HomeScreenView(
         loadHome()
     }
 
+    private var savedVerticalPos = RecyclerView.NO_POSITION
+    private var savedVerticalTop = 0
+
+    fun saveScrollPosition() {
+        val lm = binding.rowsList.layoutManager as? LinearLayoutManager ?: return
+        val firstPos = lm.findFirstVisibleItemPosition()
+        if (firstPos != RecyclerView.NO_POSITION) {
+            savedVerticalPos = firstPos
+            savedVerticalTop = lm.findViewByPosition(firstPos)?.top?.minus(binding.rowsList.paddingTop) ?: 0
+        }
+    }
+
+    fun restoreScrollPosition() {
+        val pos = savedVerticalPos
+        if (pos == RecyclerView.NO_POSITION) return
+        val lm = binding.rowsList.layoutManager as? LinearLayoutManager ?: return
+        lm.scrollToPositionWithOffset(pos, savedVerticalTop)
+    }
+
     /** Moves focus cleanly onto the first visible card in Home rows (used when leaving the TV rail). */
     fun focusCurrentContent(): Boolean {
         val lm = binding.rowsList.layoutManager as? LinearLayoutManager ?: return false

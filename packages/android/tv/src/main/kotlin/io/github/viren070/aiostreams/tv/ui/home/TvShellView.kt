@@ -468,6 +468,7 @@ class TvShellView(
         closePicker(restoreFocus = false)
         if (activeDetails == null) {
             homeReturnFocus = WeakReference(binding.shellRoot.findFocus())
+            homeScreen.saveScrollPosition()
             // INVISIBLE skips GPU draw and focus while preserving RecyclerView scroll offsets pixel-for-pixel.
             binding.shellContent.visibility = View.INVISIBLE
             binding.navRail.visibility = View.INVISIBLE
@@ -523,11 +524,13 @@ class TvShellView(
         } else {
             binding.shellContent.visibility = View.VISIBLE
             binding.navRail.visibility = View.VISIBLE
+            homeScreen.restoreScrollPosition()
             val saved = homeReturnFocus?.get()?.takeIf { it.isAttachedToWindow }
             homeReturnFocus = null
             if (saved?.requestFocus() != true) {
                 focusActiveTabContent()
             }
+            binding.shellContent.post { homeScreen.restoreScrollPosition() }
         }
     }
 
