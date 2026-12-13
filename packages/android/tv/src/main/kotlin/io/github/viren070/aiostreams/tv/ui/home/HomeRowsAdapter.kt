@@ -127,7 +127,7 @@ class HomeRowsAdapter(
             val sameRow = prev != null && prev.id == row.id
             boundRow = row
             binding.rowTitle.text = row.title
-            if (!sameRow || prev.items !== row.items) {
+            if (!sameRow || prev.items != row.items) {
                 cardsAdapter.submitList(row.items) {
                     if (!sameRow && boundRow?.id == row.id && row.items.isNotEmpty()) {
                         val saved = focusMemory.positionFor(row.id, row.items.size)
@@ -147,7 +147,7 @@ class HomeRowsAdapter(
                 a.loading == b.loading &&
                 a.loadedOnce == b.loadedOnce &&
                 a.totalCount == b.totalCount &&
-                a.items === b.items
+                a.items == b.items
     }
 }
 
