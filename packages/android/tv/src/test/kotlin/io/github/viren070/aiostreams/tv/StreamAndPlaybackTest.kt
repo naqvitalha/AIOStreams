@@ -256,4 +256,44 @@ class StreamAndPlaybackTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun playbackInfoDeserializesStringSeMatchedAndRegexMatched() {
+        val raw = """
+            {
+              "PlaySessionId": "ps-1",
+              "MediaSources": [
+                {
+                  "Id": "item-1",
+                  "Name": "4K Remux",
+                  "Path": "https://cdn.example/video.mkv",
+                  "aiostreams": {
+                    "id": "ms-own-1",
+                    "name": "RD ⚡ 4K",
+                    "description": "HDR10+",
+                    "addon": "Torrentio",
+                    "seMatched": "4K HDR",
+                    "rseMatched": ["tier1"],
+                    "regexMatched": "Remux",
+                    "rankedRegexMatched": ["r1"],
+                    "seadex": "best",
+                    "visualTags": ["DV", "HDR10"],
+                    "audioTags": ["Atmos"],
+                    "audioChannels": ["7.1"],
+                    "languages": ["English"]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = JellyfinClient.json.decodeFromString(PlaybackInfoResponse.serializer(), raw).normalized()
+        assertEquals(1, parsed.mediaSources.size)
+        val src = parsed.mediaSources[0]
+        assertEquals("ms-own-1", src.id)
+        assertEquals("4K HDR", src.aiostreams?.seMatched)
+        assertEquals("Remux", src.aiostreams?.regexMatched)
+        val text = StreamSelection.versionSearchText(src)
+        assertTrue(text.fields["seMatched"]?.contains("4K HDR") == true)
+        assertTrue(text.fields["regexMatched"]?.contains("Remux") == true)
+    }
 }

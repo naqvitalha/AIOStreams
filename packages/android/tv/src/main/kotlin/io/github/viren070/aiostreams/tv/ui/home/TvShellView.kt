@@ -80,7 +80,7 @@ class TvShellView(
     private var autoPlayJob: Job? = null
     private var openItemJob: Job? = null
 
-    private val navEntries: List<Pair<TextView, Pair<String, String>>>
+    private val navEntries: List<Pair<TextView, String>>
     private val syncRailFocusRunnable = Runnable {
         setRailExpanded(binding.navRail.hasFocus())
     }
@@ -106,15 +106,14 @@ class TvShellView(
         )
         binding.shellContent.addView(homeScreen.binding.root)
 
-        val initial = phase.user.name.firstOrNull()?.uppercase() ?: "U"
         navEntries = listOf(
-            binding.navHome to ("⌂" to "⌂   Home"),
-            binding.navSearch to ("⌕" to "⌕   Search"),
-            binding.navDiscover to ("◈" to "◈   Discover"),
-            binding.navFavourites to ("♥" to "♥   Favourites"),
-            binding.navProfile to (initial to "$initial   ${phase.user.name}"),
-            binding.navSettings to ("⚙" to "⚙   Settings"),
-            binding.navExit to ("✕" to "✕   Exit"),
+            binding.navHome to "Home",
+            binding.navSearch to "Search",
+            binding.navDiscover to "Discover",
+            binding.navFavourites to "Favourites",
+            binding.navProfile to phase.user.name,
+            binding.navSettings to "Settings",
+            binding.navExit to "Exit",
         )
         binding.navHome.isSelected = true
         updateRailLabels(expanded = false)
@@ -573,17 +572,16 @@ class TvShellView(
         lp.width = if (expanded) expandedWidthPx else collapsedWidthPx
         binding.navRail.layoutParams = lp
         binding.railScrim.visibility = if (expanded) View.VISIBLE else View.INVISIBLE
-        binding.railBrand.text = if (expanded) "AIOSTREAMS" else "AIO"
+        binding.railBrand.visibility = if (expanded) View.VISIBLE else View.GONE
+        binding.railBrandRow.gravity = if (expanded) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
+        val brandPad = if (expanded) (8 * context.resources.displayMetrics.density).toInt() else 0
+        binding.railBrandRow.setPadding(brandPad, 0, 0, 0)
         updateRailLabels(expanded)
     }
 
     private fun updateRailLabels(expanded: Boolean) {
-        val padH = if (expanded) (12 * context.resources.displayMetrics.density).toInt() else 0
-        val gravity = if (expanded) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
-        for ((view, labels) in navEntries) {
-            view.text = if (expanded) labels.second else labels.first
-            view.gravity = gravity
-            view.setPadding(padH, 0, padH, 0)
+        for ((view, label) in navEntries) {
+            view.text = if (expanded) label else ""
         }
     }
 

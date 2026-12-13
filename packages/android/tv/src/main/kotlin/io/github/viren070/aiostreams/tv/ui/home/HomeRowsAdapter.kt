@@ -131,8 +131,10 @@ class HomeRowsAdapter(
                 cardsAdapter.submitList(row.items) {
                     if (!sameRow && boundRow?.id == row.id && row.items.isNotEmpty()) {
                         val saved = focusMemory.positionFor(row.id, row.items.size)
-                        (binding.rowCards.layoutManager as? LinearLayoutManager)
-                            ?.scrollToPositionWithOffset(saved, 0)
+                        if (saved > 0) {
+                            (binding.rowCards.layoutManager as? LinearLayoutManager)
+                                ?.scrollToPositionWithOffset(saved, 0)
+                        }
                     }
                 }
             }

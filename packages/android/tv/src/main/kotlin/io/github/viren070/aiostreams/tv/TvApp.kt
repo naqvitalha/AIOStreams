@@ -27,8 +27,8 @@ import java.util.concurrent.TimeUnit
 object ImageBudget {
     const val MEMORY_CACHE_BYTES: Long = 18L * 1024L * 1024L
     const val DISK_CACHE_BYTES: Long = 50L * 1024L * 1024L
-    const val MAX_HTTP_REQUESTS: Int = 24
-    const val MAX_HTTP_REQUESTS_PER_HOST: Int = 6
+    const val MAX_HTTP_REQUESTS: Int = 32
+    const val MAX_HTTP_REQUESTS_PER_HOST: Int = 16
 }
 
 class TvApp : Application(), SingletonImageLoader.Factory {
@@ -55,7 +55,7 @@ class TvApp : Application(), SingletonImageLoader.Factory {
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
             .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()

@@ -313,9 +313,9 @@ object StreamSelection {
         putOne("indexer", a?.indexer)
         putOne("addon", a?.addon)
         putOne("service", a?.service)
-        putList("seMatched", a?.seMatched)
+        putOne("seMatched", a?.seMatched)
         putList("rseMatched", a?.rseMatched)
-        putList("regexMatched", a?.regexMatched)
+        putOne("regexMatched", a?.regexMatched)
         putList("rankedRegexMatched", a?.rankedRegexMatched)
         if (a?.seadex != null) {
             fields["seadex"] = listOf(if (a.seadex == "best") "SeaDex Best" else "SeaDex")

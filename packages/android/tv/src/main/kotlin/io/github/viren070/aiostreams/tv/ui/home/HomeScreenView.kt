@@ -12,6 +12,7 @@ import coil3.dispose
 import coil3.load
 import coil3.request.crossfade
 import coil3.size.Scale
+import io.github.viren070.aiostreams.logs.AppLog
 import io.github.viren070.aiostreams.tv.R
 import io.github.viren070.aiostreams.tv.api.ArtworkUrls
 import io.github.viren070.aiostreams.tv.api.BaseItemDto
@@ -22,6 +23,7 @@ import io.github.viren070.aiostreams.tv.data.HomeRow
 import io.github.viren070.aiostreams.tv.data.HomeRowShape
 import io.github.viren070.aiostreams.tv.databinding.ViewHomeBinding
 import io.github.viren070.aiostreams.tv.ui.FocusMemory
+import io.github.viren070.aiostreams.tv.ui.TvVerticalLayoutManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +70,7 @@ class HomeScreenView(
 
     init {
         binding.rowsList.apply {
-            layoutManager = LinearLayoutManager(context, RecyclerView.VERTICAL, false)
+            layoutManager = TvVerticalLayoutManager(context)
             this.adapter = this@HomeScreenView.adapter
             itemAnimator = null
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -278,10 +280,22 @@ class HomeScreenView(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLog.w("HomeScreen", "catalog '${row.title}' failed: ${e.message}")
+                val retried = runCatching {
+                    delay(1_500L)
+                    repo.loadCatalogPage(row, startIndex = 0, limit = 20)
+                }.getOrNull()
                 val idx = rows.indexOfFirst { it.id == row.id }
                 if (idx >= 0) {
-                    if (rows[idx].items.isEmpty()) {
+                    if (retried != null && retried.first.isNotEmpty()) {
+                        rows[idx] = rows[idx].copy(
+                            items = retried.first,
+                            totalCount = retried.second,
+                            loading = false,
+                            loadedOnce = true,
+                        )
+                    } else if (rows[idx].items.isEmpty()) {
                         rows.removeAt(idx)
                     } else {
                         // Offline: keep cached items visible instead of wiping the row.
