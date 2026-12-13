@@ -23,6 +23,7 @@ class TvHorizontalLayoutManager(
     private val allowLeftEscapeAtStart: Boolean = false,
 ) : LinearLayoutManager(context, RecyclerView.HORIZONTAL, false) {
 
+    var suppressScrollOnFocus: Boolean = false
     private var horizontalFocusMove = false
 
     override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
@@ -37,6 +38,7 @@ class TvHorizontalLayoutManager(
         immediate: Boolean,
         focusedChildVisible: Boolean,
     ): Boolean {
+        if (suppressScrollOnFocus) return false
         val applyMargin = horizontalFocusMove
         horizontalFocusMove = false
 
@@ -174,6 +176,8 @@ class TvVerticalLayoutManager(
     private val trapRight: Boolean = false,
 ) : LinearLayoutManager(context, RecyclerView.VERTICAL, false) {
 
+    var suppressScrollOnFocus: Boolean = false
+
     override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
         extraLayoutSpace[0] = 160
         extraLayoutSpace[1] = 160
@@ -186,6 +190,7 @@ class TvVerticalLayoutManager(
         immediate: Boolean,
         focusedChildVisible: Boolean,
     ): Boolean {
+        if (suppressScrollOnFocus) return false
         val parentTop = paddingTop
         val parentBottom = height - paddingBottom
         val childTop = child.top + rect.top - child.scrollY

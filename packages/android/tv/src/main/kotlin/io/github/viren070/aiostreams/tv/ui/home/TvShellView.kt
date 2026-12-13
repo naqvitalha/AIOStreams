@@ -522,6 +522,7 @@ class TvShellView(
         if (previous != null) {
             mountDetails(previous)
         } else {
+            homeScreen.setSuppressScrollOnFocus(true)
             binding.shellContent.visibility = View.VISIBLE
             binding.navRail.visibility = View.VISIBLE
             homeScreen.restoreScrollPosition()
@@ -530,7 +531,10 @@ class TvShellView(
             if (saved?.requestFocus() != true) {
                 focusActiveTabContent()
             }
-            binding.shellContent.post { homeScreen.restoreScrollPosition() }
+            binding.shellContent.post {
+                homeScreen.restoreScrollPosition()
+                homeScreen.setSuppressScrollOnFocus(false)
+            }
         }
     }
 

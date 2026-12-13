@@ -24,6 +24,7 @@ import io.github.viren070.aiostreams.tv.data.HomeRowShape
 import io.github.viren070.aiostreams.tv.databinding.ViewHomeBinding
 import io.github.viren070.aiostreams.tv.ui.FocusMemory
 import io.github.viren070.aiostreams.tv.ui.TvContextMenu
+import io.github.viren070.aiostreams.tv.ui.TvHorizontalLayoutManager
 import io.github.viren070.aiostreams.tv.ui.TvVerticalLayoutManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +83,16 @@ class HomeScreenView(
 
     private var savedVerticalPos = RecyclerView.NO_POSITION
     private var savedVerticalTop = 0
+    private val savedRowOffsets = HashMap<Int, Pair<Int, Int>>()
+
+    fun setSuppressScrollOnFocus(suppress: Boolean) {
+        (binding.rowsList.layoutManager as? TvVerticalLayoutManager)?.suppressScrollOnFocus = suppress
+        for (i in 0 until binding.rowsList.childCount) {
+            val rowView = binding.rowsList.getChildAt(i) ?: continue
+            val rowCards = rowView.findViewById<RecyclerView>(R.id.row_cards) ?: continue
+            (rowCards.layoutManager as? TvHorizontalLayoutManager)?.suppressScrollOnFocus = suppress
+        }
+    }
 
     fun saveScrollPosition() {
         val lm = binding.rowsList.layoutManager as? LinearLayoutManager ?: return
@@ -90,13 +101,37 @@ class HomeScreenView(
             savedVerticalPos = firstPos
             savedVerticalTop = lm.findViewByPosition(firstPos)?.top?.minus(binding.rowsList.paddingTop) ?: 0
         }
+        savedRowOffsets.clear()
+        for (i in 0 until binding.rowsList.childCount) {
+            val rowView = binding.rowsList.getChildAt(i) ?: continue
+            val rowAdapterPos = binding.rowsList.getChildAdapterPosition(rowView)
+            if (rowAdapterPos == RecyclerView.NO_POSITION) continue
+            val rowCards = rowView.findViewById<RecyclerView>(R.id.row_cards) ?: continue
+            val hlm = rowCards.layoutManager as? LinearLayoutManager ?: continue
+            val firstCard = hlm.findFirstVisibleItemPosition()
+            if (firstCard != RecyclerView.NO_POSITION) {
+                val left = hlm.findViewByPosition(firstCard)?.left?.minus(rowCards.paddingLeft) ?: 0
+                savedRowOffsets[rowAdapterPos] = firstCard to left
+            }
+        }
     }
 
     fun restoreScrollPosition() {
         val pos = savedVerticalPos
-        if (pos == RecyclerView.NO_POSITION) return
-        val lm = binding.rowsList.layoutManager as? LinearLayoutManager ?: return
-        lm.scrollToPositionWithOffset(pos, savedVerticalTop)
+        if (pos != RecyclerView.NO_POSITION) {
+            binding.rowsList.stopScroll()
+            (binding.rowsList.layoutManager as? LinearLayoutManager)
+                ?.scrollToPositionWithOffset(pos, savedVerticalTop)
+        }
+        for (i in 0 until binding.rowsList.childCount) {
+            val rowView = binding.rowsList.getChildAt(i) ?: continue
+            val rowAdapterPos = binding.rowsList.getChildAdapterPosition(rowView)
+            val saved = savedRowOffsets[rowAdapterPos] ?: continue
+            val rowCards = rowView.findViewById<RecyclerView>(R.id.row_cards) ?: continue
+            rowCards.stopScroll()
+            (rowCards.layoutManager as? LinearLayoutManager)
+                ?.scrollToPositionWithOffset(saved.first, saved.second)
+        }
     }
 
     /** Moves focus cleanly onto the first visible card in Home rows (used when leaving the TV rail). */

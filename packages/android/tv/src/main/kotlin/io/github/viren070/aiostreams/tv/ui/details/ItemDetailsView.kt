@@ -233,6 +233,21 @@ class ItemDetailsView(
     }
 
     private fun setupButtons() {
+        // When returning Up from Cast/Similar to the action bar, scroll all the way to y = 0 so
+        // the non-focusable title, backdrop, and description header come back into view.
+        val scrollToTopOnFocus = View.OnFocusChangeListener { _, hasFocus ->
+            if (hasFocus && binding.detailsScroll.scrollY > 0) {
+                binding.detailsScroll.smoothScrollTo(0, 0)
+            }
+        }
+        listOf(
+            binding.btnPlay,
+            binding.btnRestart,
+            binding.btnStreams,
+            binding.btnWatched,
+            binding.btnFavourite,
+        ).forEach { it.onFocusChangeListener = scrollToTopOnFocus }
+
         binding.btnPlay.setOnClickListener {
             val target = primaryPlayable
             if (target == null) {
