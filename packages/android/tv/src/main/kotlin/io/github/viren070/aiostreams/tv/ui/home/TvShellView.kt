@@ -307,11 +307,47 @@ class TvShellView(
                 client = phase.client,
                 userId = phase.user.id,
                 streamsItself = phase.info.stock,
+                syncedPrefs = phase.syncedPrefs,
                 audioLanguages = audioLangs,
                 subtitleLanguages = subLangs,
                 subtitleMode = subMode,
+                onPrefetchNextEpisode = { nextEpId -> prefetchCache.prefetch(nextEpId) },
+                onAutoPlayNextEpisode = { nextEp, binge -> playEpisodeFromPlayer(nextEp, binge) },
             ),
         )
+    }
+
+    /** Plays next/selected episode directly from player, preferring matching bingeGroup before falling back to first. */
+    fun playEpisodeFromPlayer(episode: BaseItemDto, bingeGroup: String?) {
+        autoPlayJob?.cancel()
+        val cached = prefetchCache.peek(episode.id)
+        if (cached != null) {
+            val sources = StreamSelection.playableSources(cached)
+            val chosen = pickBingeSource(sources, bingeGroup)
+            if (chosen != null) {
+                launchPlayback(episode, chosen, sources, cached.playSessionId, startMs = 0L)
+                return
+            }
+        }
+        Toast.makeText(context, "Loading ${episode.episodeSubtitle ?: episode.displayTitle}…", Toast.LENGTH_SHORT).show()
+        autoPlayJob = shellScope.launch {
+            val info = suspendRunCatching { prefetchCache.getOrFetch(episode.id, forceRefresh = false) }.getOrNull()
+            val sources = StreamSelection.playableSources(info)
+            val chosen = pickBingeSource(sources, bingeGroup)
+            if (chosen != null) {
+                launchPlayback(episode, chosen, sources, info?.playSessionId, startMs = 0L)
+            } else {
+                openStreamPicker(episode, startMs = 0L, autoPickSingle = false)
+            }
+        }
+    }
+
+    private fun pickBingeSource(sources: List<MediaSourceDto>, bingeGroup: String?): MediaSourceDto? {
+        if (sources.isEmpty()) return null
+        if (!bingeGroup.isNullOrBlank()) {
+            sources.firstOrNull { it.aiostreams?.bingeGroup == bingeGroup }?.let { return it }
+        }
+        return sources.firstOrNull()
     }
 
     private fun openDetails(item: BaseItemDto) {

@@ -22,8 +22,10 @@ import io.github.viren070.aiostreams.logs.AppLog
 import io.github.viren070.aiostreams.mpv.MpvEngine
 import io.github.viren070.aiostreams.playback.Change
 import io.github.viren070.aiostreams.playback.Engine
+import io.github.viren070.aiostreams.playback.Fit
 import io.github.viren070.aiostreams.playback.LoadRequest
 import io.github.viren070.aiostreams.playback.NowPlayingItem
+import io.github.viren070.aiostreams.playback.Pick
 import io.github.viren070.aiostreams.playback.PlayerChapter
 import io.github.viren070.aiostreams.playback.PlayerSettings
 import io.github.viren070.aiostreams.playback.PlayerState
@@ -34,11 +36,15 @@ import io.github.viren070.aiostreams.playback.SubtitleLine
 import io.github.viren070.aiostreams.playback.SubtitleMode
 import io.github.viren070.aiostreams.tv.TvApp
 import io.github.viren070.aiostreams.tv.api.BaseItemDto
+import io.github.viren070.aiostreams.tv.api.BaseItemQueryResult
 import io.github.viren070.aiostreams.tv.api.JellyfinClient
+import io.github.viren070.aiostreams.tv.api.MediaSegmentDto
 import io.github.viren070.aiostreams.tv.api.MediaSourceDto
 import io.github.viren070.aiostreams.tv.api.suspendRunCatching
 import io.github.viren070.aiostreams.tv.data.PlaybackPositionSnapshot
 import io.github.viren070.aiostreams.tv.data.PlaybackReporter
+import io.github.viren070.aiostreams.tv.data.PlayerLogic
+import io.github.viren070.aiostreams.tv.data.SkipPrompt
 import io.github.viren070.aiostreams.tv.data.StreamSelection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -63,13 +69,22 @@ data class PlaybackLaunchRequest(
     val client: JellyfinClient,
     val userId: String,
     val streamsItself: Boolean,
+    val syncedPrefs: Map<String, String> = emptyMap(),
     val audioLanguages: List<String> = emptyList(),
     val subtitleLanguages: List<String> = emptyList(),
     val subtitleMode: SubtitleMode = SubtitleMode.DEFAULT,
+    val onPrefetchNextEpisode: ((episodeId: String) -> Unit)? = null,
+    val onAutoPlayNextEpisode: ((episode: BaseItemDto, bingeGroup: String?) -> Unit)? = null,
     val onStopped: ((itemId: String, positionMs: Long, durationMs: Long, finished: Boolean) -> Unit)? = null,
 ) {
     val isLive: Boolean get() = item.type == "TvChannel" || item.type == "Program"
 }
+
+data class ExternalSubtitleOption(
+    val url: String,
+    val title: String,
+    val language: String?,
+)
 
 data class NativePlaybackState(
     val active: Boolean = false,
@@ -77,17 +92,29 @@ data class NativePlaybackState(
     val subtitle: String = "",
     val engineName: String = ENGINE_EXO,
     val sourceId: String? = null,
+    val streamUrl: String? = null,
+    val streamHeaders: Map<String, String> = emptyMap(),
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val paused: Boolean = false,
     val buffering: Boolean = false,
     val started: Boolean = false,
+    val speed: Double = 1.0,
+    val fit: Fit = Fit.FIT,
+    val subtitleScale: Double = 1.0,
+    val subtitleDelayMs: Double = 0.0,
     val error: String? = null,
     val failoverMessage: String? = null,
     val tracks: List<PlayerTrack> = emptyList(),
     val chapters: List<PlayerChapter> = emptyList(),
+    val externalSubtitles: List<ExternalSubtitleOption> = emptyList(),
     val activeAudioId: String? = null,
     val activeSubtitleId: String? = null,
+    val segments: List<MediaSegmentDto> = emptyList(),
+    val skipPrompts: List<SkipPrompt> = emptyList(),
+    val activeSkip: SkipPrompt? = null,
+    val seasonEpisodes: List<BaseItemDto> = emptyList(),
+    val nextEpisode: BaseItemDto? = null,
 ) {
     companion object {
         const val ENGINE_AUTO = "auto"
@@ -127,12 +154,15 @@ class NativePlayerController(
     private var currentRequest: PlaybackLaunchRequest? = null
     private var reporter: PlaybackReporter? = null
     private var resolveJob: Job? = null
+    private var extrasJob: Job? = null
     private var stallJob: Job? = null
 
     private val failedSourceIds = HashSet<String>()
+    private val autoSkippedStarts = HashSet<Long>()
     private var reopenedAfterStart = false
     private var finishedEof = false
-    private var lastPositionEmitUptime = 0L
+    private var prefetchedNextId: String? = null
+    private var lastPositionEmitSec = -1L
 
     private val playerWindow = TvPlayerWindow(activity)
     private val frameRates = TvFrameRateMatch(
@@ -244,6 +274,64 @@ class NativePlayerController(
         engine?.seek(positionMs.toDouble(), snapMs)
     }
 
+    fun selectAudio(trackId: String) {
+        if (!isActive) return
+        engine?.change(Change(audio = Pick(trackId)))
+        reporter?.progress("AudioTrackChange")
+    }
+
+    fun selectSubtitle(trackId: String?) {
+        if (!isActive) return
+        engine?.change(Change(subtitle = Pick(trackId)))
+        reporter?.progress("SubtitleTrackChange")
+    }
+
+    fun addExternalSubtitle(option: ExternalSubtitleOption) {
+        if (!isActive) return
+        engine?.addSubtitle(option.url, option.title, option.language, select = true)
+        reporter?.progress("SubtitleTrackChange")
+    }
+
+    fun setSubtitleDelayMs(delayMs: Double) {
+        if (!isActive) return
+        val clamped = delayMs.coerceIn(-10_000.0, 10_000.0)
+        engine?.change(Change(subtitleDelayMs = clamped))
+        _uiState.value = _uiState.value.copy(subtitleDelayMs = clamped)
+    }
+
+    fun setSpeed(speed: Double) {
+        if (!isActive) return
+        val clamped = speed.coerceIn(0.25, 4.0)
+        engine?.change(Change(speed = clamped))
+        _uiState.value = _uiState.value.copy(speed = clamped)
+    }
+
+    fun setFit(fit: Fit) {
+        if (!isActive) return
+        val scale = _uiState.value.subtitleScale
+        engine?.setStyle(PlayerLogic.defaultStyle(fit, scale))
+        _uiState.value = _uiState.value.copy(fit = fit)
+    }
+
+    fun setSubtitleScale(scale: Double) {
+        if (!isActive) return
+        val fit = _uiState.value.fit
+        engine?.setStyle(PlayerLogic.defaultStyle(fit, scale))
+        _uiState.value = _uiState.value.copy(subtitleScale = scale)
+    }
+
+    fun skipActiveSegment() {
+        val skip = _uiState.value.activeSkip ?: return
+        autoSkippedStarts += skip.startMs
+        seekTo(skip.endMs, snapMs = SKIP_SNAP_MS)
+    }
+
+    fun markFinishedAndStop(notifyStopped: Boolean = true) {
+        finishedEof = true
+        reporter?.markFinished()
+        stop(notifyStopped = notifyStopped)
+    }
+
     fun retryCurrent() {
         val req = currentRequest ?: return
         val pos = if (req.isLive) 0L else _uiState.value.positionMs.takeIf { _uiState.value.started && it > 0L } ?: req.startMs
@@ -268,8 +356,13 @@ class NativePlayerController(
 
         resolveJob?.cancel()
         resolveJob = null
+        extrasJob?.cancel()
+        extrasJob = null
         stallJob?.cancel()
         stallJob = null
+        prefetchedNextId = null
+        autoSkippedStarts.clear()
+        lastPositionEmitSec = -1L
         stopReporterOnly()
         currentRequest = null
         engineState = PlayerState()
@@ -307,16 +400,25 @@ class NativePlayerController(
         failoverNotice: String?,
     ) {
         val gen = loadGen.incrementAndGet()
+        val prevState = _uiState.value
+        val sameItem = currentRequest?.item?.id == req.item.id
         resolveJob?.cancel()
+        extrasJob?.cancel()
         stopReporterOnly()
         stallJob?.cancel()
         engineState = PlayerState()
         finishedEof = false
-        lastPositionEmitUptime = 0L
+        prefetchedNextId = null
+        if (!sameItem) autoSkippedStarts.clear()
+        lastPositionEmitSec = -1L
 
         currentRequest = req.copy(source = source)
         val title = req.item.displayTitle
         val subtitle = req.item.episodeSubtitle.orEmpty()
+        val preservedSpeed = if (sameItem) prevState.speed else 1.0
+        val preservedFit = if (sameItem) prevState.fit else Fit.FIT
+        val preservedSubScale = if (sameItem) prevState.subtitleScale else 1.0
+        val preservedSubDelay = if (sameItem) prevState.subtitleDelayMs else 0.0
         _uiState.value = NativePlaybackState(
             active = true,
             title = title,
@@ -328,6 +430,10 @@ class NativePlayerController(
             paused = false,
             buffering = true,
             started = false,
+            speed = preservedSpeed,
+            fit = preservedFit,
+            subtitleScale = preservedSubScale,
+            subtitleDelayMs = preservedSubDelay,
             error = null,
             failoverMessage = failoverNotice,
         )
@@ -424,9 +530,82 @@ class NativePlayerController(
         )
 
         AppLog.i(TAG, "load engine=$activeEngineName live=${req.isLive} startMs=$startMs sourceId=${source.id}")
+        val s = _uiState.value
+        val initialExtSubs = if (source.mediaStreams.isNotEmpty()) {
+            PlayerLogic.externalSubtitles(req.client, source.mediaStreams)
+                .map { (u, t, l) -> ExternalSubtitleOption(u, t, l) }
+        } else {
+            emptyList()
+        }
+        _uiState.value = s.copy(
+            streamUrl = url,
+            streamHeaders = headers,
+            externalSubtitles = initialExtSubs,
+        )
+        engine?.setStyle(PlayerLogic.defaultStyle(s.fit, s.subtitleScale))
         engine?.load(load)
         // Critical: ExoEngine defaults playWhenReady=false and MpvEngine keeps prior pause state across loads.
-        engine?.change(Change(paused = false))
+        engine?.change(
+            Change(
+                paused = false,
+                speed = s.speed.takeIf { it != 1.0 },
+                subtitleDelayMs = s.subtitleDelayMs.takeIf { it != 0.0 },
+            ),
+        )
+    }
+
+    private fun loadPlaybackExtras(gen: Long) {
+        val req = currentRequest ?: return
+        extrasJob?.cancel()
+        extrasJob = scope.launch {
+            // Run all 3 background lookups concurrently so a slow endpoint never blocks the others.
+            launch {
+                val segs = suspendRunCatching { req.client.mediaSegments(req.item.id).items }
+                    .getOrDefault(emptyList())
+                if (loadGen.get() != gen || segs.isEmpty()) return@launch
+                val cur = _uiState.value
+                val prompts = PlayerLogic.buildSkipPrompts(segs, cur.chapters, cur.durationMs, req.syncedPrefs)
+                val active = PlayerLogic.activeSkipAt(prompts, cur.positionMs)
+                _uiState.value = cur.copy(segments = segs, skipPrompts = prompts, activeSkip = active)
+                engine?.setSkips(PlayerLogic.toEngineSkips(prompts))
+            }
+
+            // shortcut: only loads current season episodes (cross-season finale auto-advance deferred).
+            if (req.item.type == "Episode" && !req.item.seriesId.isNullOrBlank()) {
+                launch {
+                    val seriesId = req.item.seriesId
+                    val seasonId = req.item.seasonId
+                    val cacheScope = "${req.client.base}|${req.userId}"
+                    val cacheKey = if (seasonId != null) "eps:$seriesId:$seasonId" else null
+                    val cached = if (cacheKey != null) {
+                        app.apiCache.read(cacheScope, cacheKey, BaseItemQueryResult.serializer())?.items
+                    } else {
+                        null
+                    }
+                    val eps = cached?.takeIf { it.isNotEmpty() }
+                        ?: suspendRunCatching { req.client.episodes(req.userId, seriesId, seasonId).items }
+                            .getOrDefault(emptyList())
+                    if (loadGen.get() != gen) return@launch
+                    val nextEp = PlayerLogic.nextEpisodeIn(eps, req.item)
+                    _uiState.value = _uiState.value.copy(seasonEpisodes = eps, nextEpisode = nextEp)
+                }
+            }
+
+            if (!req.streamsItself && req.source.id.isNotBlank()) {
+                launch {
+                    val subInfo = suspendRunCatching {
+                        req.client.playbackInfo(req.userId, req.item.id, sourceId = req.source.id, skipSubtitles = false)
+                    }.getOrNull()
+                    if (loadGen.get() != gen) return@launch
+                    val matched = subInfo?.mediaSources?.firstOrNull { it.id == req.source.id }
+                    val extSubs = matched?.let { PlayerLogic.externalSubtitles(req.client, it.mediaStreams) }.orEmpty()
+                        .map { (u, t, l) -> ExternalSubtitleOption(u, t, l) }
+                    if (extSubs.isNotEmpty()) {
+                        _uiState.value = _uiState.value.copy(externalSubtitles = extSubs)
+                    }
+                }
+            }
+        }
     }
 
     private fun ensureHardwareHooks() {
@@ -570,13 +749,34 @@ class NativePlayerController(
                     nextAudio != cur.activeAudioId ||
                     nextSub != cur.activeSubtitleId
 
-            val now = SystemClock.uptimeMillis()
-            val posChangedEnough =
-                (nextPos / 1000L != cur.positionMs / 1000L) ||
-                    (now - lastPositionEmitUptime >= POSITION_THROTTLE_MS)
+            val posSec = nextPos / 1000L
+            val posChangedEnough = posSec != lastPositionEmitSec
 
             if (nonPositionChanged || posChangedEnough) {
-                lastPositionEmitUptime = now
+                lastPositionEmitSec = posSec
+                val updatedPrompts = if (nextDur != cur.durationMs && cur.segments.isEmpty() && cur.chapters.isNotEmpty()) {
+                    PlayerLogic.buildSkipPrompts(emptyList(), cur.chapters, nextDur, currentRequest?.syncedPrefs.orEmpty())
+                } else {
+                    cur.skipPrompts
+                }
+                val activeSkip = PlayerLogic.activeSkipAt(updatedPrompts, nextPos)
+                val skipIsEndingOutro = activeSkip?.type.equals("Outro", ignoreCase = true) && cur.nextEpisode != null
+                if (cur.started && activeSkip != null && activeSkip.autoSkip && !skipIsEndingOutro && activeSkip.startMs !in autoSkippedStarts) {
+                    autoSkippedStarts += activeSkip.startMs
+                    seekTo(activeSkip.endMs, snapMs = SKIP_SNAP_MS)
+                }
+                // Smart next-episode stream prefetch: warm streams 2 min before end or at Credits start.
+                val nextEp = cur.nextEpisode
+                if (nextEp != null && prefetchedNextId != nextEp.id && nextDur > 0L) {
+                    val creditsStart = cur.segments.firstOrNull { it.type.equals("Outro", ignoreCase = true) }?.startMs
+                        ?: updatedPrompts.firstOrNull { it.type.equals("Outro", ignoreCase = true) }?.startMs
+                    val nearEnd = (nextDur - nextPos) <= NEXT_EP_PREFETCH_LEAD_MS ||
+                        (creditsStart != null && nextPos >= creditsStart - 30_000L)
+                    if (nearEnd) {
+                        prefetchedNextId = nextEp.id
+                        currentRequest?.onPrefetchNextEpisode?.invoke(nextEp.id)
+                    }
+                }
                 _uiState.value = cur.copy(
                     positionMs = nextPos,
                     durationMs = nextDur,
@@ -584,6 +784,8 @@ class NativePlayerController(
                     buffering = nextBuffering,
                     activeAudioId = nextAudio,
                     activeSubtitleId = nextSub,
+                    skipPrompts = updatedPrompts,
+                    activeSkip = activeSkip,
                     error = if (!nextBuffering && cur.started) null else cur.error,
                     failoverMessage = if (cur.started && !nextBuffering) null else cur.failoverMessage,
                 )
@@ -609,7 +811,17 @@ class NativePlayerController(
 
         override fun onChapters(chapters: List<PlayerChapter>) = runOnMain {
             if (loadGen.get() != gen || !isActive) return@runOnMain
-            _uiState.value = _uiState.value.copy(chapters = chapters)
+            val cur = _uiState.value
+            val req = currentRequest
+            val prompts = if (cur.segments.isEmpty() && req != null) {
+                PlayerLogic.buildSkipPrompts(emptyList(), chapters, cur.durationMs, req.syncedPrefs)
+            } else {
+                cur.skipPrompts
+            }
+            _uiState.value = cur.copy(chapters = chapters, skipPrompts = prompts)
+            if (cur.segments.isEmpty() && prompts.isNotEmpty()) {
+                engine?.setSkips(PlayerLogic.toEngineSkips(prompts))
+            }
         }
 
         override fun onEvent(name: String) = runOnMain {
@@ -626,9 +838,10 @@ class NativePlayerController(
                         error = null,
                         failoverMessage = null,
                     )
-                    // Start Jellyfin session reporting only once the stream actually loads (never for dead failover tries).
+                    // Start Jellyfin session reporting & background extras only once the stream actually loads.
                     if (!wasStarted) {
                         reporter?.start()
+                        loadPlaybackExtras(gen)
                     }
                 }
             }
@@ -673,9 +886,15 @@ class NativePlayerController(
                         AppLog.w(TAG, "early EOF at ${cur.positionMs}/${cur.durationMs}ms; failing over")
                         handleStreamFailure("The stream ended unexpectedly")
                     } else {
+                        val nextEp = cur.nextEpisode
+                        val bingeGroup = req?.source?.aiostreams?.bingeGroup
+                        val autoPlayNext = req?.onAutoPlayNextEpisode
                         finishedEof = true
                         reporter?.markFinished()
                         stop()
+                        if (nextEp != null && autoPlayNext != null) {
+                            autoPlayNext(nextEp, bingeGroup)
+                        }
                     }
                 }
                 "error" -> {
@@ -761,7 +980,8 @@ class NativePlayerController(
         private const val KEY_FRAME_RATE = "frame_rate_match"
         private const val STALL_TIMEOUT_MS = 15_000L
         private const val EARLY_EOF_THRESHOLD_MS = 30_000L
-        private const val POSITION_THROTTLE_MS = 500L
+        private const val NEXT_EP_PREFETCH_LEAD_MS = 120_000L
+        private const val SKIP_SNAP_MS = 1000.0
         private const val LOW_RAM_THRESHOLD_BYTES = 2_300_000_000L
         private const val LOW_RAM_CACHE_MB = 40
         private val DEFAULT_PASSTHROUGH = listOf("ac3", "eac3", "dts", "dts-hd", "truehd")

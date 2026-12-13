@@ -1,13 +1,21 @@
 package io.github.viren070.aiostreams.tv.ui.player
 
+import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.text.format.DateFormat
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.core.view.isVisible
+import io.github.viren070.aiostreams.playback.Fit
+import io.github.viren070.aiostreams.tv.api.BaseItemDto
+import io.github.viren070.aiostreams.tv.data.PlayerLogic
 import io.github.viren070.aiostreams.tv.databinding.ViewPlayerOverlayBinding
 import io.github.viren070.aiostreams.tv.player.NativePlaybackState
 import io.github.viren070.aiostreams.tv.player.NativePlayerController
+import io.github.viren070.aiostreams.tv.player.NativeSeekPreview
 import io.github.viren070.aiostreams.tv.ui.picker.StreamPickerView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,8 +26,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Checkpoint 4 minimal native playback overlay over video_stage.
- * Zero per-frame UI churn when hidden; Checkpoint 5 expands this into full HUD + single-thumb preview.
+ * Native TV Player HUD with fast single-thumbnail seek preview, Audio/Subtitles/Chapters/Episodes/Speed/Fit
+ * pickers, Skip Intro/Credits, and Up Next binge countdown. Zero per-frame churn when hidden.
  */
 class PlayerOverlayView(
     inflater: LayoutInflater,
@@ -27,33 +35,63 @@ class PlayerOverlayView(
     private val controller: NativePlayerController,
     parentScope: CoroutineScope,
     private val onOpenStreamSwitcher: () -> Unit,
+    private val onPlayEpisode: (episode: BaseItemDto, markCurrentFinished: Boolean, bingeGroup: String?) -> Unit,
     private val onRequestClose: () -> Unit,
 ) {
     val binding = ViewPlayerOverlayBinding.inflate(inflater, parent, false)
+    private val context = parent.context
+    private val is24Hour = DateFormat.is24HourFormat(context)
+    private val previewCardWidthPx = (244 * context.resources.displayMetrics.density).toInt()
     private val overlayScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.Main.immediate)
 
     private var controlsVisible = true
     private var autoHideJob: Job? = null
+    private var scrubCommitJob: Job? = null
+    private var thumbDebounceJob: Job? = null
+    private var upNextJob: Job? = null
+    private var activeDialog: AlertDialog? = null
+
     private var lastState = NativePlaybackState()
     private var lastRenderedPosSec = -1L
     private var lastRenderedDurSec = -1L
+    private var lastRenderedMinute = -1L
+    private var lastRenderedEndsKey = ""
     private var lastRenderedTitle = ""
     private var lastRenderedSubtitle = ""
     private var lastRenderedEngine = ""
+    private var lastPreviewTimeSec = -1L
+    private var lastPreviewChapter = ""
+    private var openedPreviewUrl: String? = null
+
+    // Scrubbing state
+    private var scrubbing = false
+    private var scrubOpenedControls = false
+    private var scrubTargetMs = 0L
+    private var lastScrubDir = 0
+    private var scrubTapCount = 0
+    private var lastScrubTapUptime = 0L
+
+    // Up Next state
+    private var upNextDismissedForId: String? = null
+    private var upNextShowingForId: String? = null
+
+    // API 26+ NativeAllocationRegistry frees unreferenced bitmaps safely without RenderThread UAF.
+    private var currentPreviewBitmap: Bitmap? = null
+    private val seekPreview = NativeSeekPreview(context) { bmp, _ ->
+        currentPreviewBitmap = bmp
+        binding.playerSeekPreviewImg.setImageBitmap(bmp)
+    }
 
     init {
         binding.playerBtnPlayPause.setOnClickListener {
             controller.togglePause()
             showControls(requestFocus = false)
         }
-        binding.playerBtnRew.setOnClickListener {
-            controller.seekBy(-SEEK_STEP_MS)
-            showControls(requestFocus = false)
-        }
-        binding.playerBtnFfw.setOnClickListener {
-            controller.seekBy(SEEK_STEP_MS)
-            showControls(requestFocus = false)
-        }
+        binding.playerBtnAudio.setOnClickListener { openAudioDialog() }
+        binding.playerBtnSubs.setOnClickListener { openSubtitlesDialog() }
+        binding.playerBtnChapters.setOnClickListener { openChaptersDialog() }
+        binding.playerBtnEpisodes.setOnClickListener { openEpisodesDialog() }
+        binding.playerBtnSpeedFit.setOnClickListener { openSpeedFitDialog() }
         binding.playerBtnStreams.setOnClickListener {
             autoHideJob?.cancel()
             onOpenStreamSwitcher()
@@ -61,6 +99,21 @@ class PlayerOverlayView(
         binding.playerBtnEngine.setOnClickListener {
             controller.switchEngine(otherEngine(lastState.engineName))
             showControls(requestFocus = false)
+        }
+        binding.playerBtnSkip.setOnClickListener {
+            controller.skipActiveSegment()
+            binding.playerBtnSkip.isVisible = false
+            if (!controlsVisible) focusHiddenFallback()
+        }
+        binding.playerBtnPlayNext.setOnClickListener {
+            val next = lastState.nextEpisode ?: return@setOnClickListener
+            val binge = controller.currentLaunch?.source?.aiostreams?.bingeGroup
+            cancelUpNext(dismissed = true)
+            onPlayEpisode(next, true, binge)
+        }
+        binding.playerBtnDismissNext.setOnClickListener {
+            cancelUpNext(dismissed = true)
+            if (!controlsVisible) focusHiddenFallback()
         }
 
         binding.playerErrRetry.setOnClickListener { controller.retryCurrent() }
@@ -75,7 +128,7 @@ class PlayerOverlayView(
         showControls(requestFocus = true)
     }
 
-    /** Intercepts Fire TV remote playback keys cleanly (both DOWN and UP for handled media keys). */
+    /** Intercepts Fire TV remote keys cleanly (both DOWN and UP for handled media keys). */
     fun dispatchKey(event: KeyEvent): Boolean {
         val code = event.keyCode
         val isDown = event.action == KeyEvent.ACTION_DOWN
@@ -92,13 +145,14 @@ class PlayerOverlayView(
         when (code) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                 if (isDown && !hasError) {
-                    controller.togglePause()
+                    if (scrubbing) commitScrub() else controller.togglePause()
                     showControls(requestFocus = false)
                 }
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_PLAY -> {
                 if (isDown && !hasError) {
+                    if (scrubbing) commitScrub()
                     controller.setPaused(false)
                     showControls(requestFocus = false)
                 }
@@ -106,23 +160,18 @@ class PlayerOverlayView(
             }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> {
                 if (isDown && !hasError) {
+                    if (scrubbing) cancelScrub()
                     controller.setPaused(true)
                     showControls(requestFocus = true)
                 }
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                if (isDown && !hasError) {
-                    controller.seekBy(SEEK_STEP_MS)
-                    showControls(requestFocus = false)
-                }
+                if (isDown && !hasError) stepScrub(direction = +1)
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                if (isDown && !hasError) {
-                    controller.seekBy(-SEEK_STEP_MS)
-                    showControls(requestFocus = false)
-                }
+                if (isDown && !hasError) stepScrub(direction = -1)
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_STOP -> {
@@ -131,23 +180,52 @@ class PlayerOverlayView(
             }
         }
 
-        if (hasError || !isDown) return false
+        if (hasError) return false
+
+        // When scrubbing or when focused on the seek bar (works even while paused!), Left/Right scrubs.
+        val progressFocused = controlsVisible && binding.playerProgress.hasFocus()
+        if (scrubbing || progressFocused) {
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (isDown) stepScrub(direction = -1)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (isDown) stepScrub(direction = +1)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    if (scrubbing) {
+                        if (isDown) commitScrub()
+                        return true
+                    }
+                }
+            }
+        }
+
+        if (!isDown) return false
 
         if (!controlsVisible) {
+            // Let D-pad navigate between "Play Next" and "Dismiss" when Up Next is focused.
+            if (binding.playerUpNextBox.isVisible && binding.playerUpNextBox.hasFocus()) {
+                return false
+            }
             return when (code) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                    controller.togglePause()
-                    showControls(requestFocus = true)
+                    if (binding.playerBtnSkip.isVisible && binding.playerBtnSkip.hasFocus()) {
+                        binding.playerBtnSkip.performClick()
+                    } else {
+                        controller.togglePause()
+                        showControls(requestFocus = true)
+                    }
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    controller.seekBy(-SEEK_STEP_MS)
-                    showControls(requestFocus = true)
+                    stepScrub(direction = -1)
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    controller.seekBy(SEEK_STEP_MS)
-                    showControls(requestFocus = true)
+                    stepScrub(direction = +1)
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> {
@@ -162,8 +240,17 @@ class PlayerOverlayView(
         }
     }
 
-    /** Back hides HUD first if playing & visible, otherwise stops playback. */
+    /** Back cancels scrub -> dismisses Up Next -> hides HUD if playing & visible -> stops playback. */
     fun handleBack(): Boolean {
+        if (scrubbing) {
+            cancelScrub()
+            return true
+        }
+        if (binding.playerUpNextBox.isVisible) {
+            cancelUpNext(dismissed = true)
+            if (!controlsVisible) focusHiddenFallback()
+            return true
+        }
         if (lastState.error == null && controlsVisible && !lastState.paused && lastState.started) {
             hideControls()
             return true
@@ -182,13 +269,39 @@ class PlayerOverlayView(
     }
 
     fun destroy() {
+        activeDialog?.dismiss()
+        activeDialog = null
         autoHideJob?.cancel()
+        scrubCommitJob?.cancel()
+        thumbDebounceJob?.cancel()
+        upNextJob?.cancel()
         overlayScope.cancel()
+        seekPreview.release()
+        binding.playerSeekPreviewImg.setImageDrawable(null)
+        currentPreviewBitmap = null
     }
 
     private fun render(state: NativePlaybackState) {
         val prev = lastState
         lastState = state
+
+        // Defer native thumbnail demuxer until playback has actually started (protects initial 4K startup RAM/bandwidth).
+        val isLive = controller.currentLaunch?.isLive == true
+        val url = state.streamUrl
+        if (isLive || state.error != null) {
+            if (openedPreviewUrl != null) {
+                openedPreviewUrl = null
+                seekPreview.close()
+                clearPreviewImage()
+            }
+        } else if (url != null && url != openedPreviewUrl && state.started && !state.buffering) {
+            openedPreviewUrl = url
+            clearPreviewImage()
+            seekPreview.open(url, state.streamHeaders, state.positionMs, state.buffering)
+        }
+        if (state.buffering != prev.buffering) {
+            seekPreview.setBuffering(state.buffering)
+        }
 
         if (state.title != lastRenderedTitle) {
             lastRenderedTitle = state.title
@@ -204,17 +317,33 @@ class PlayerOverlayView(
             val engLabel = if (state.engineName == NativePlaybackState.ENGINE_MPV) "mpv" else "ExoPlayer"
             val altLabel = if (state.engineName == NativePlaybackState.ENGINE_MPV) "ExoPlayer" else "mpv"
             binding.playerEngineBadge.text = engLabel
-            binding.playerBtnEngine.text = "Use $altLabel"
+            binding.playerBtnEngine.text = altLabel
             binding.playerErrSwitchEngine.text = "Try $altLabel"
         }
 
         if (state.paused != prev.paused) {
             binding.playerBtnPlayPause.text = if (state.paused) "Play" else "Pause"
         }
+        if (state.speed != prev.speed || state.fit != prev.fit) {
+            val speedLabel = if (state.speed == 1.0) "1×" else "${state.speed}×"
+            val fitLabel = when (state.fit) {
+                Fit.FIT -> "Fit"
+                Fit.CROP -> "Crop"
+                Fit.STRETCH -> "Stretch"
+            }
+            binding.playerBtnSpeedFit.text = "$speedLabel · $fitLabel"
+        }
+        val showChapters = state.chapters.isNotEmpty()
+        if (binding.playerBtnChapters.isVisible != showChapters) binding.playerBtnChapters.isVisible = showChapters
+        val showEpisodes = state.seasonEpisodes.size > 1
+        if (binding.playerBtnEpisodes.isVisible != showEpisodes) binding.playerBtnEpisodes.isVisible = showEpisodes
 
         val hasError = state.error != null
         val hadError = prev.error != null
         if (hasError) {
+            cancelScrub()
+            cancelUpNext(dismissed = false)
+            binding.playerBtnSkip.isVisible = false
             binding.playerErrorBox.isVisible = true
             binding.playerErrorMessage.text = state.error
             binding.playerBufferingBox.isVisible = false
@@ -245,9 +374,26 @@ class PlayerOverlayView(
             binding.playerStatusText.text = notice
         }
 
+        // Skip Intro / Recap / Credits pill (guarded text update -> zero relayout churn)
+        val skip = state.activeSkip?.takeIf { !it.autoSkip && !scrubbing && !binding.playerUpNextBox.isVisible }
+        val wasSkipVisible = binding.playerBtnSkip.isVisible
+        if (binding.playerBtnSkip.isVisible != (skip != null)) {
+            binding.playerBtnSkip.isVisible = skip != null
+        }
+        if (skip != null) {
+            if (binding.playerBtnSkip.text != skip.label) {
+                binding.playerBtnSkip.text = skip.label
+            }
+            if (!wasSkipVisible && !controlsVisible) {
+                binding.playerBtnSkip.requestFocus()
+            }
+        }
+
+        updateUpNext(state)
+
         // Zero text/progress formatting while HUD is hidden (protects 4K playback from GC churn).
-        if (controlsVisible) {
-            updateClockAndProgress(state)
+        if (controlsVisible && !scrubbing) {
+            updateClockAndProgress(state.positionMs, state.durationMs, state.speed)
         }
 
         if (state.paused && !prev.paused) {
@@ -257,22 +403,344 @@ class PlayerOverlayView(
         }
     }
 
-    private fun updateClockAndProgress(state: NativePlaybackState) {
-        val posSec = state.positionMs / 1000L
-        val durSec = state.durationMs / 1000L
-        if (posSec != lastRenderedPosSec || durSec != lastRenderedDurSec) {
+    // region Single-thumbnail scrubbing
+
+    private fun stepScrub(direction: Int) {
+        val dur = lastState.durationMs
+        if (dur <= 0L) {
+            controller.seekBy(direction * BASE_SEEK_STEP_MS)
+            return
+        }
+        // Lazily open seek preview if user scrubs before startup buffering fully cleared.
+        val url = lastState.streamUrl
+        if (url != null && openedPreviewUrl != url && controller.currentLaunch?.isLive != true) {
+            openedPreviewUrl = url
+            seekPreview.open(url, lastState.streamHeaders, lastState.positionMs, lastState.buffering)
+        }
+
+        val now = SystemClock.uptimeMillis()
+        if (direction == lastScrubDir && now - lastScrubTapUptime <= 750L) {
+            scrubTapCount++
+        } else {
+            lastScrubDir = direction
+            scrubTapCount = 1
+        }
+        lastScrubTapUptime = now
+
+        if (!scrubbing) {
+            scrubbing = true
+            scrubOpenedControls = !controlsVisible
+            scrubTargetMs = lastState.positionMs
+            autoHideJob?.cancel()
+            controlsVisible = true
+            binding.playerOverlayRoot.isFocusable = false
+            binding.playerTopBar.isVisible = true
+            binding.playerBottomBar.isVisible = true
+            binding.playerBtnSkip.isVisible = false
+            binding.playerSeekPreviewCard.isVisible = true
+        }
+
+        val step = PlayerLogic.acceleratedSeekStepMs(scrubTapCount, BASE_SEEK_STEP_MS)
+        scrubTargetMs = (scrubTargetMs + direction * step).coerceIn(0L, dur)
+        updateClockAndProgress(scrubTargetMs, dur, lastState.speed)
+        updatePreviewCardPosition(scrubTargetMs, dur)
+
+        thumbDebounceJob?.cancel()
+        val requestedPos = scrubTargetMs
+        thumbDebounceJob = overlayScope.launch {
+            delay(if (scrubTapCount == 1) 0L else THUMB_DEBOUNCE_MS)
+            seekPreview.request(requestedPos)
+        }
+
+        scrubCommitJob?.cancel()
+        scrubCommitJob = overlayScope.launch {
+            delay(SCRUB_AUTO_COMMIT_MS)
+            commitScrub()
+        }
+    }
+
+    private fun updatePreviewCardPosition(targetMs: Long, durationMs: Long) {
+        val sec = targetMs / 1000L
+        if (sec != lastPreviewTimeSec) {
+            lastPreviewTimeSec = sec
+            binding.playerSeekPreviewTime.text = StreamPickerView.formatClock(targetMs)
+        }
+        val chapterTitle = lastState.chapters
+            .lastOrNull { it.startMs.toLong() <= targetMs }
+            ?.title
+            ?.trim()
+            .orEmpty()
+        if (chapterTitle != lastPreviewChapter) {
+            lastPreviewChapter = chapterTitle
+            binding.playerSeekPreviewChapter.text = chapterTitle
+            binding.playerSeekPreviewChapter.isVisible = chapterTitle.isNotEmpty()
+        }
+
+        val applyShift = {
+            val barWidth = binding.playerProgress.width
+            val cardWidth = binding.playerSeekPreviewCard.width.takeIf { it > 0 } ?: previewCardWidthPx
+            if (barWidth > 0 && durationMs > 0L) {
+                val fraction = (targetMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                val maxShift = (barWidth - cardWidth).coerceAtLeast(0).toFloat()
+                binding.playerSeekPreviewCard.translationX = (fraction * barWidth - cardWidth / 2f).coerceIn(0f, maxShift)
+            }
+        }
+        if (binding.playerProgress.width > 0) {
+            applyShift()
+        } else {
+            binding.playerProgress.post { if (scrubbing) applyShift() }
+        }
+    }
+
+    private fun commitScrub() {
+        if (!scrubbing) return
+        val target = scrubTargetMs
+        val shouldHideAfter = scrubOpenedControls && !lastState.paused
+        scrubbing = false
+        scrubOpenedControls = false
+        scrubTapCount = 0
+        scrubCommitJob?.cancel()
+        thumbDebounceJob?.cancel()
+        binding.playerSeekPreviewCard.isVisible = false
+        clearPreviewImage()
+        controller.seekTo(target)
+        if (shouldHideAfter) {
+            scheduleAutoHide()
+        } else {
+            scheduleAutoHide()
+        }
+    }
+
+    private fun cancelScrub() {
+        val wasOpenedByScrub = scrubOpenedControls
+        scrubbing = false
+        scrubOpenedControls = false
+        scrubTapCount = 0
+        scrubCommitJob?.cancel()
+        thumbDebounceJob?.cancel()
+        binding.playerSeekPreviewCard.isVisible = false
+        clearPreviewImage()
+        if (wasOpenedByScrub && !lastState.paused) {
+            hideControls()
+        } else if (controlsVisible) {
+            updateClockAndProgress(lastState.positionMs, lastState.durationMs, lastState.speed)
+            scheduleAutoHide()
+        }
+    }
+
+    private fun clearPreviewImage() {
+        binding.playerSeekPreviewImg.setImageDrawable(null)
+        currentPreviewBitmap = null
+        lastPreviewTimeSec = -1L
+        lastPreviewChapter = ""
+    }
+
+    // endregion
+
+    // region Up Next
+
+    private fun updateUpNext(state: NativePlaybackState) {
+        val next = state.nextEpisode
+        val synced = controller.currentLaunch?.syncedPrefs.orEmpty()
+        val inWindow = next != null &&
+            state.started &&
+            PlayerLogic.shouldShowUpNext(state.positionMs, state.durationMs, state.segments, synced, state.skipPrompts)
+
+        // If the user sought back out of the Up Next window, allow it to appear again later.
+        if (!inWindow && next != null && upNextDismissedForId == next.id) {
+            upNextDismissedForId = null
+        }
+
+        val shouldShow = inWindow && !scrubbing && upNextDismissedForId != next.id
+        if (!shouldShow) {
+            if (upNextShowingForId != null) cancelUpNext(dismissed = false)
+            return
+        }
+        val targetNext = next
+        if (upNextShowingForId == targetNext.id) return
+
+        upNextShowingForId = targetNext.id
+        binding.playerBtnSkip.isVisible = false
+        binding.playerUpNextBox.isVisible = true
+        binding.playerUpNextTitle.text = targetNext.episodeSubtitle ?: targetNext.displayTitle
+
+        val countdownSec = synced["nextCountdown"]?.toIntOrNull()?.coerceIn(5, 30) ?: 15
+        upNextJob?.cancel()
+        upNextJob = overlayScope.launch {
+            var remaining = countdownSec
+            while (remaining > 0) {
+                binding.playerUpNextKicker.text = "UP NEXT  ·  Playing in ${remaining}s"
+                delay(1000L)
+                // Pause countdown while paused, in a dialog, or while Stream Picker is open.
+                while (lastState.paused || activeDialog != null || !binding.root.isVisible) {
+                    delay(300L)
+                }
+                remaining--
+            }
+            if (upNextShowingForId == targetNext.id) {
+                val binge = controller.currentLaunch?.source?.aiostreams?.bingeGroup
+                cancelUpNext(dismissed = true)
+                onPlayEpisode(targetNext, true, binge)
+            }
+        }
+        if (!controlsVisible) {
+            binding.playerBtnPlayNext.requestFocus()
+        }
+    }
+
+    private fun cancelUpNext(dismissed: Boolean) {
+        if (dismissed) {
+            upNextDismissedForId = upNextShowingForId ?: lastState.nextEpisode?.id
+        }
+        upNextShowingForId = null
+        upNextJob?.cancel()
+        upNextJob = null
+        binding.playerUpNextBox.isVisible = false
+    }
+
+    // endregion
+
+    // region Track / Chapter / Episode / Speed-Fit sheets
+
+    private fun openAudioDialog() {
+        val tracks = lastState.tracks.filter { it.type == "audio" }
+        if (tracks.isEmpty()) return
+        val labels = tracks.map { t ->
+            val prefix = if (t.id == lastState.activeAudioId) "✓  " else "    "
+            prefix + PlayerLogic.formatTrackLabel(t)
+        }.toTypedArray()
+        showListDialog("Audio Track", labels) { which ->
+            controller.selectAudio(tracks[which].id)
+        }
+    }
+
+    private fun openSubtitlesDialog() {
+        val embedded = lastState.tracks.filter { it.type == "subtitle" }
+        val loadedUrls = embedded.mapNotNullTo(HashSet()) { it.url }
+        val external = lastState.externalSubtitles.filter { it.url !in loadedUrls }
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        val offPrefix = if (lastState.activeSubtitleId == null) "✓  " else "    "
+        items += "${offPrefix}Off" to { controller.selectSubtitle(null) }
+        for (t in embedded) {
+            val p = if (t.id == lastState.activeSubtitleId) "✓  " else "    "
+            items += (p + PlayerLogic.formatTrackLabel(t)) to { controller.selectSubtitle(t.id) }
+        }
+        for (ext in external) {
+            items += ("+  [Addon] ${ext.title}") to { controller.addExternalSubtitle(ext) }
+        }
+        val curDelaySec = lastState.subtitleDelayMs / 1000.0
+        items += "Timing: -0.5s (now ${"%.1f".format(curDelaySec)}s)" to {
+            controller.setSubtitleDelayMs(lastState.subtitleDelayMs - 500.0)
+        }
+        items += "Timing: +0.5s (now ${"%.1f".format(curDelaySec)}s)" to {
+            controller.setSubtitleDelayMs(lastState.subtitleDelayMs + 500.0)
+        }
+        if (lastState.subtitleDelayMs != 0.0) {
+            items += "Timing: Reset (0.0s)" to { controller.setSubtitleDelayMs(0.0) }
+        }
+        for ((scale, name) in PlayerLogic.SUBTITLE_SCALES) {
+            val p = if (lastState.subtitleScale == scale) "✓  " else "    "
+            items += "${p}Size: $name" to { controller.setSubtitleScale(scale) }
+        }
+        showListDialog("Subtitles", items.map { it.first }.toTypedArray()) { which ->
+            items[which].second()
+        }
+    }
+
+    private fun openChaptersDialog() {
+        val chapters = lastState.chapters
+        if (chapters.isEmpty()) return
+        val labels = chapters.mapIndexed { idx, ch ->
+            val time = StreamPickerView.formatClock(ch.startMs.toLong())
+            val title = ch.title?.takeIf { it.isNotBlank() } ?: "Chapter ${idx + 1}"
+            "$time  ·  $title"
+        }.toTypedArray()
+        showListDialog("Chapters", labels) { which ->
+            controller.seekTo(chapters[which].startMs.toLong())
+        }
+    }
+
+    private fun openEpisodesDialog() {
+        val eps = lastState.seasonEpisodes
+        if (eps.isEmpty()) return
+        val currentId = controller.currentLaunch?.item?.id
+        val binge = controller.currentLaunch?.source?.aiostreams?.bingeGroup
+        val labels = eps.map { ep ->
+            val prefix = if (ep.id == currentId) "▶  " else "    "
+            prefix + (ep.episodeSubtitle ?: ep.displayTitle)
+        }.toTypedArray()
+        showListDialog("Episodes", labels) { which ->
+            val picked = eps[which]
+            if (picked.id != currentId) {
+                cancelUpNext(dismissed = true)
+                onPlayEpisode(picked, false, binge)
+            }
+        }
+    }
+
+    private fun openSpeedFitDialog() {
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        for (spd in PlayerLogic.PLAYBACK_SPEEDS) {
+            val p = if (lastState.speed == spd) "✓  " else "    "
+            items += "${p}Speed: ${spd}×" to { controller.setSpeed(spd) }
+        }
+        for (fit in Fit.entries) {
+            val p = if (lastState.fit == fit) "✓  " else "    "
+            val name = when (fit) {
+                Fit.FIT -> "Fit (Original)"
+                Fit.CROP -> "Crop (Fill Screen)"
+                Fit.STRETCH -> "Stretch"
+            }
+            items += "${p}Video: $name" to { controller.setFit(fit) }
+        }
+        showListDialog("Speed & Aspect Fit", items.map { it.first }.toTypedArray()) { which ->
+            items[which].second()
+        }
+    }
+
+    private fun showListDialog(title: String, labels: Array<String>, onSelect: (Int) -> Unit) {
+        autoHideJob?.cancel()
+        activeDialog?.dismiss()
+        activeDialog = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(title)
+            .setItems(labels) { _, which -> onSelect(which) }
+            .setOnDismissListener {
+                activeDialog = null
+                scheduleAutoHide()
+            }
+            .show()
+    }
+
+    // endregion
+
+    private fun updateClockAndProgress(posMs: Long, durMs: Long, speed: Double) {
+        val posSec = posMs / 1000L
+        val durSec = durMs / 1000L
+        val durChanged = durSec != lastRenderedDurSec
+        if (posSec != lastRenderedPosSec || durChanged) {
             lastRenderedPosSec = posSec
             lastRenderedDurSec = durSec
-            binding.playerTime.text = if (state.durationMs > 0L) {
-                "${StreamPickerView.formatClock(state.positionMs)}  /  ${StreamPickerView.formatClock(state.durationMs)}"
+            binding.playerTime.text = if (durMs > 0L) {
+                "${StreamPickerView.formatClock(posMs)}  /  ${StreamPickerView.formatClock(durMs)}"
             } else {
-                StreamPickerView.formatClock(state.positionMs)
+                StreamPickerView.formatClock(posMs)
             }
-            binding.playerProgress.progress = if (state.durationMs > 0L) {
-                ((state.positionMs.coerceIn(0L, state.durationMs) * 1000L) / state.durationMs).toInt()
+            binding.playerProgress.progress = if (durMs > 0L) {
+                ((posMs.coerceIn(0L, durMs) * 1000L) / durMs).toInt()
             } else {
                 0
             }
+        }
+        val nowMs = System.currentTimeMillis()
+        val minute = nowMs / 60_000L
+        val endsKey = "$minute:$durSec:$speed:${posSec / 30L}"
+        if (minute != lastRenderedMinute || durChanged || endsKey != lastRenderedEndsKey) {
+            lastRenderedMinute = minute
+            lastRenderedEndsKey = endsKey
+            binding.playerClock.text = PlayerLogic.formatCurrentClock(nowMs, is24Hour)
+            val ends = PlayerLogic.formatEndsAt(nowMs, posMs, durMs, speed, is24Hour)
+            binding.playerEndsAt.isVisible = ends.isNotEmpty()
+            if (ends.isNotEmpty()) binding.playerEndsAt.text = ends
         }
     }
 
@@ -281,7 +749,7 @@ class PlayerOverlayView(
         binding.playerOverlayRoot.isFocusable = false
         binding.playerTopBar.isVisible = true
         binding.playerBottomBar.isVisible = lastState.error == null
-        updateClockAndProgress(lastState)
+        updateClockAndProgress(lastState.positionMs, lastState.durationMs, lastState.speed)
         if (requestFocus && lastState.error == null) {
             binding.playerBtnPlayPause.requestFocus()
         }
@@ -293,16 +761,32 @@ class PlayerOverlayView(
         autoHideJob?.cancel()
         binding.playerTopBar.isVisible = false
         binding.playerBottomBar.isVisible = false
-        binding.playerOverlayRoot.isFocusable = true
-        binding.playerOverlayRoot.requestFocus()
+        focusHiddenFallback()
+    }
+
+    private fun focusHiddenFallback() {
+        when {
+            binding.playerUpNextBox.isVisible -> {
+                binding.playerOverlayRoot.isFocusable = false
+                binding.playerBtnPlayNext.requestFocus()
+            }
+            binding.playerBtnSkip.isVisible -> {
+                binding.playerOverlayRoot.isFocusable = false
+                binding.playerBtnSkip.requestFocus()
+            }
+            else -> {
+                binding.playerOverlayRoot.isFocusable = true
+                binding.playerOverlayRoot.requestFocus()
+            }
+        }
     }
 
     private fun scheduleAutoHide() {
         autoHideJob?.cancel()
-        if (lastState.paused || lastState.error != null || !lastState.started) return
+        if (lastState.paused || lastState.error != null || !lastState.started || scrubbing || activeDialog != null) return
         autoHideJob = overlayScope.launch {
             delay(AUTO_HIDE_MS)
-            if (!lastState.paused && lastState.error == null && lastState.started) {
+            if (!lastState.paused && lastState.error == null && lastState.started && !scrubbing && activeDialog == null) {
                 hideControls()
             }
         }
@@ -312,7 +796,9 @@ class PlayerOverlayView(
         if (current == NativePlaybackState.ENGINE_MPV) NativePlaybackState.ENGINE_EXO else NativePlaybackState.ENGINE_MPV
 
     companion object {
-        private const val SEEK_STEP_MS = 10_000L
+        private const val BASE_SEEK_STEP_MS = 10_000L
         private const val AUTO_HIDE_MS = 4_000L
+        private const val THUMB_DEBOUNCE_MS = 120L
+        private const val SCRUB_AUTO_COMMIT_MS = 900L
     }
 }

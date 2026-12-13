@@ -154,6 +154,15 @@ class TvMainActivity : ComponentActivity() {
             controller = playerController,
             parentScope = uiScope,
             onOpenStreamSwitcher = ::openPlayerStreamPicker,
+            onPlayEpisode = { nextEp, markFinished, bingeGroup ->
+                val shell = activeScreen as? TvShellView ?: return@PlayerOverlayView
+                if (markFinished) {
+                    playerController.markFinishedAndStop(notifyStopped = true)
+                } else {
+                    playerController.stop(notifyStopped = true)
+                }
+                shell.playEpisodeFromPlayer(nextEp, bingeGroup)
+            },
             onRequestClose = { playerController.stop() },
         )
         playerOverlay = overlay

@@ -3,8 +3,7 @@
     android:id="@+id/player_overlay_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:focusable="true"
-    android:focusableInTouchMode="true">
+    android:focusable="false">
 
     <!-- Top header bar (auto-hides during playback) -->
     <LinearLayout
@@ -16,7 +15,7 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="36dp"
-        android:paddingVertical="20dp">
+        android:paddingVertical="18dp">
 
         <LinearLayout
             android:layout_width="0dp"
@@ -43,6 +42,30 @@
                 android:maxLines="1"
                 android:textColor="@color/tv_text_secondary"
                 android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="14dp"
+            android:gravity="end"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/player_clock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/player_ends_at"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="12sp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <TextView
@@ -156,7 +179,139 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Bottom minimal controls bar (Checkpoint 5 expands this into full TV HUD + single-thumb preview) -->
+    <!-- Skip Intro / Recap / Credits floating button (bottom-right above controls) -->
+    <Button
+        android:id="@+id/player_btn_skip"
+        android:layout_width="wrap_content"
+        android:layout_height="44dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="36dp"
+        android:layout_marginBottom="126dp"
+        android:background="@drawable/bg_tv_button"
+        android:paddingHorizontal="20dp"
+        android:text="Skip Intro"
+        android:textAllCaps="false"
+        android:textColor="@color/tv_button_text"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <!-- Up Next episode card (bottom-right above controls) -->
+    <LinearLayout
+        android:id="@+id/player_up_next_box"
+        android:layout_width="340dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="36dp"
+        android:layout_marginBottom="126dp"
+        android:background="@drawable/bg_poster_surface"
+        android:orientation="vertical"
+        android:padding="16dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/player_up_next_kicker"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/tv_accent"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/player_up_next_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/player_btn_play_next"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_tv_button"
+                android:text="Play Next"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_button_text"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/player_btn_dismiss_next"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_tv_button"
+                android:minWidth="0dp"
+                android:paddingHorizontal="14dp"
+                android:text="Dismiss"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_button_text"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Single-thumbnail fast native seek preview card (floats above seek bar while scrubbing) -->
+    <LinearLayout
+        android:id="@+id/player_seek_preview_card"
+        android:layout_width="244dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="36dp"
+        android:layout_marginBottom="116dp"
+        android:background="@drawable/bg_poster_surface"
+        android:orientation="vertical"
+        android:padding="4dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/player_seek_preview_img"
+            android:layout_width="236dp"
+            android:layout_height="132dp"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="4dp">
+
+            <TextView
+                android:id="@+id/player_seek_preview_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/player_seek_preview_chapter"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="end"
+                android:maxLines="1"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Bottom HUD controls bar -->
     <LinearLayout
         android:id="@+id/player_bottom_bar"
         android:layout_width="match_parent"
@@ -165,15 +320,17 @@
         android:background="#CC06060A"
         android:orientation="vertical"
         android:paddingHorizontal="36dp"
-        android:paddingTop="16dp"
-        android:paddingBottom="24dp">
+        android:paddingTop="14dp"
+        android:paddingBottom="22dp">
 
         <ProgressBar
             android:id="@+id/player_progress"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="6dp"
+            android:layout_height="8dp"
+            android:focusable="true"
             android:max="1000"
+            android:nextFocusDown="@+id/player_btn_play_pause"
             android:progressBackgroundTint="#44FFFFFF"
             android:progressTint="@color/tv_accent" />
 
@@ -181,6 +338,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
+            android:baselineAligned="false"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -189,20 +347,8 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:maxLines="1"
                 android:textColor="@color/tv_text_secondary"
-                android:textSize="13sp" />
-
-            <Button
-                android:id="@+id/player_btn_rew"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_tv_button"
-                android:minWidth="0dp"
-                android:paddingHorizontal="14dp"
-                android:text="-10s"
-                android:textAllCaps="false"
-                android:textColor="@color/tv_button_text"
                 android:textSize="13sp" />
 
             <Button
@@ -211,8 +357,8 @@
                 android:layout_height="38dp"
                 android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_tv_button"
-                android:minWidth="92dp"
-                android:paddingHorizontal="16dp"
+                android:minWidth="84dp"
+                android:paddingHorizontal="14dp"
                 android:text="Pause"
                 android:textAllCaps="false"
                 android:textColor="@color/tv_button_text"
@@ -220,14 +366,68 @@
                 android:textStyle="bold" />
 
             <Button
-                android:id="@+id/player_btn_ffw"
+                android:id="@+id/player_btn_audio"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="12dp"
+                android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_tv_button"
                 android:minWidth="0dp"
-                android:paddingHorizontal="14dp"
-                android:text="+10s"
+                android:paddingHorizontal="12dp"
+                android:text="Audio"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_button_text"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/player_btn_subs"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_tv_button"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:text="Subtitles"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_button_text"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/player_btn_chapters"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_tv_button"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:text="Chapters"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_button_text"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/player_btn_episodes"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_tv_button"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:text="Episodes"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_button_text"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/player_btn_speed_fit"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_tv_button"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:text="1× · Fit"
                 android:textAllCaps="false"
                 android:textColor="@color/tv_button_text"
                 android:textSize="13sp" />
@@ -239,7 +439,7 @@
                 android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_tv_button"
                 android:minWidth="0dp"
-                android:paddingHorizontal="14dp"
+                android:paddingHorizontal="12dp"
                 android:text="Streams"
                 android:textAllCaps="false"
                 android:textColor="@color/tv_button_text"
@@ -251,7 +451,7 @@
                 android:layout_height="38dp"
                 android:background="@drawable/bg_tv_button"
                 android:minWidth="0dp"
-                android:paddingHorizontal="14dp"
+                android:paddingHorizontal="12dp"
                 android:text="mpv"
                 android:textAllCaps="false"
                 android:textColor="@color/tv_button_text"

@@ -29,6 +29,8 @@ data class MediaStreamDto(
     @SerialName("IsExternal") val isExternal: Boolean = false,
     @SerialName("IsDefault") val isDefault: Boolean = false,
     @SerialName("IsForced") val isForced: Boolean = false,
+    @SerialName("IsHearingImpaired") val isHearingImpaired: Boolean = false,
+    @SerialName("DeliveryMethod") val deliveryMethod: String? = null,
     @SerialName("DeliveryUrl") val deliveryUrl: String? = null,
     @SerialName("Channels") val channels: Int? = null,
 )
@@ -147,4 +149,20 @@ data class UserDataUpdateBody(
     @SerialName("PlaybackPositionTicks") val playbackPositionTicks: Long,
     @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
     @SerialName("LastPlayedDate") val lastPlayedDate: String? = null,
+)
+
+@Serializable
+data class MediaSegmentDto(
+    @SerialName("Id") val id: String = "",
+    @SerialName("Type") val type: String = "",
+    @SerialName("StartTicks") val startTicks: Long = 0L,
+    @SerialName("EndTicks") val endTicks: Long = 0L,
+) {
+    val startMs: Long get() = startTicks / 10_000L
+    val endMs: Long get() = endTicks / 10_000L
+}
+
+@Serializable
+data class MediaSegmentQueryResult(
+    @SerialName("Items") val items: List<MediaSegmentDto> = emptyList(),
 )

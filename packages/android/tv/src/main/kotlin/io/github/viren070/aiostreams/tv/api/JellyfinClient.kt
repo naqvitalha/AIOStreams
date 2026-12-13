@@ -427,6 +427,13 @@ class JellyfinClient(
         )
     }
 
+    suspend fun mediaSegments(itemId: String): MediaSegmentQueryResult =
+        request(
+            method = "GET",
+            path = "/MediaSegments/${encodePathSegment(itemId)}",
+            deserializer = MediaSegmentQueryResult.serializer(),
+        )
+
     private suspend fun <Res> request(
         method: String,
         path: String,

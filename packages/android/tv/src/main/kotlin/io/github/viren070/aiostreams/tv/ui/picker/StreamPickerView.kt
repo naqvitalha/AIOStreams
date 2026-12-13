@@ -412,7 +412,15 @@ class StreamPickerView(
             val h = totalSec / 3600L
             val m = (totalSec % 3600L) / 60L
             val s = totalSec % 60L
-            return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+            return buildString(8) {
+                if (h > 0L) {
+                    append(h).append(':')
+                    if (m < 10L) append('0')
+                }
+                append(m).append(':')
+                if (s < 10L) append('0')
+                append(s)
+            }
         }
     }
 }
