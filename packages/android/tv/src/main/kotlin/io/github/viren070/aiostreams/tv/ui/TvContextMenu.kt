@@ -2,12 +2,15 @@ package io.github.viren070.aiostreams.tv.ui
 
 import android.app.Dialog
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.Window
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -25,6 +28,7 @@ object TvContextMenu {
         title: String,
         items: List<String>,
         selectedIndex: Int = -1,
+        thumbnails: List<Bitmap?>? = null,
         onDismiss: () -> Unit = {},
         onPick: (Int) -> Unit,
     ): Dialog {
@@ -54,37 +58,81 @@ object TvContextMenu {
         val listBox = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
-        var initialFocus: TextView? = null
+        var initialFocus: android.view.View? = null
+        val hasThumbs = thumbnails != null
         items.forEachIndexed { index, label ->
             val selected = index == selectedIndex
-            val row = TextView(context).apply {
-                text = if (selected) "✓  $label" else label
-                setTextColor(context.getColorStateList(R.color.tv_button_text))
-                setBackgroundResource(R.drawable.bg_rail_item)
-                textSize = 14f
-                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-                isFocusable = true
-                isClickable = true
-                isSelected = selected
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    bottomMargin = dp(2)
+            val thumb = thumbnails?.getOrNull(index)
+            val rowView: android.view.View = if (hasThumbs) {
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundResource(R.drawable.bg_rail_item)
+                    isFocusable = true
+                    isClickable = true
+                    isSelected = selected
+                    setPadding(dp(8), dp(6), dp(10), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { bottomMargin = dp(4) }
+                    val img = ImageView(context).apply {
+                        setBackgroundResource(R.drawable.bg_poster_surface)
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        outlineProvider = ViewOutlineProvider.BACKGROUND
+                        clipToOutline = true
+                        if (thumb != null) setImageBitmap(thumb)
+                        layoutParams = LinearLayout.LayoutParams(dp(72), dp(40)).apply {
+                            marginEnd = dp(10)
+                        }
+                    }
+                    addView(img)
+                    val tv = TextView(context).apply {
+                        text = if (selected) "✓  $label" else label
+                        setTextColor(context.getColorStateList(R.color.tv_button_text))
+                        textSize = 13f
+                        typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                        isDuplicateParentStateEnabled = true
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    addView(tv)
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onPick(index)
+                    }
                 }
-                setOnClickListener {
-                    dialog.dismiss()
-                    onPick(index)
+            } else {
+                TextView(context).apply {
+                    text = if (selected) "✓  $label" else label
+                    setTextColor(context.getColorStateList(R.color.tv_button_text))
+                    setBackgroundResource(R.drawable.bg_rail_item)
+                    textSize = 14f
+                    typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    isFocusable = true
+                    isClickable = true
+                    isSelected = selected
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        bottomMargin = dp(2)
+                    }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onPick(index)
+                    }
                 }
             }
             if (selected || (initialFocus == null && index == 0)) {
-                initialFocus = row
+                initialFocus = rowView
             }
-            listBox.addView(row)
+            listBox.addView(rowView)
         }
 
         val scroll = ScrollView(context).apply {

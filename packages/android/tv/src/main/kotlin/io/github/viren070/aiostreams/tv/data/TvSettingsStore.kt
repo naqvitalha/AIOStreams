@@ -43,6 +43,29 @@ class TvSettingsStore internal constructor(
             if (value in PASSTHROUGH_MODES) prefs.edit().putString(KEY_PASSTHROUGH, value).apply()
         }
 
+    /** Enabled passthrough codecs (uncheck e.g. `dts-hd` to decode to PCM instead of crashing). */
+    var passthroughCodecs: Set<String>
+        get() {
+            val raw = prefs.getString(KEY_PASSTHROUGH_CODECS, null) ?: return ALL_PASSTHROUGH_CODECS
+            if (raw.isBlank()) return emptySet()
+            return raw.split(',').map { it.trim() }.filter { it in ALL_PASSTHROUGH_CODECS }.toSet()
+        }
+        set(value) {
+            val clean = value.filter { it in ALL_PASSTHROUGH_CODECS }.joinToString(",")
+            prefs.edit().putString(KEY_PASSTHROUGH_CODECS, clean).apply()
+        }
+
+    /** Accent color theme ID (`blue`, `gold`, `emerald`, `violet`, `rose`). Default: Cinema Blue. */
+    var accentTheme: String
+        get() = prefs.getString(KEY_ACCENT_THEME, ACCENT_BLUE)
+            ?.takeIf { id -> ACCENT_THEMES.any { it.first == id } } ?: ACCENT_BLUE
+        set(value) {
+            if (ACCENT_THEMES.any { it.first == value }) prefs.edit().putString(KEY_ACCENT_THEME, value).apply()
+        }
+
+    fun accentColorInt(): Int =
+        ACCENT_THEMES.firstOrNull { it.first == accentTheme }?.third ?: 0xFF4F9CF9.toInt()
+
     /** 0, 3, 6, 9, or 12 dB center-channel dialogue boost. */
     var dialogueBoost: Int
         get() = prefs.getInt(KEY_DIALOGUE_BOOST, 0).takeIf { it in DIALOGUE_BOOSTS } ?: 0
@@ -127,6 +150,8 @@ class TvSettingsStore internal constructor(
         private const val KEY_DOLBY_VISION = "dolby_vision"
         private const val KEY_TUNNELING = "tunneling"
         private const val KEY_PASSTHROUGH = "passthrough_mode"
+        private const val KEY_PASSTHROUGH_CODECS = "passthrough_codecs"
+        private const val KEY_ACCENT_THEME = "accent_theme"
         private const val KEY_DIALOGUE_BOOST = "dialogue_boost"
         private const val KEY_NIGHT_MODE = "night_mode"
         private const val KEY_SUBTITLE_SCALE = "subtitle_scale"
@@ -139,6 +164,29 @@ class TvSettingsStore internal constructor(
         const val PASSTHROUGH_AUTO = "auto"
         const val PASSTHROUGH_ALWAYS = "always"
         const val PASSTHROUGH_OFF = "off"
+
+        const val ACCENT_BLUE = "blue"
+        const val ACCENT_GOLD = "gold"
+        const val ACCENT_EMERALD = "emerald"
+        const val ACCENT_VIOLET = "violet"
+        const val ACCENT_ROSE = "rose"
+
+        val PASSTHROUGH_CODEC_OPTIONS = listOf(
+            "ac3" to "Dolby Digital (AC3)",
+            "eac3" to "Dolby Digital Plus (E-AC3 / Atmos)",
+            "dts" to "DTS",
+            "dts-hd" to "DTS-HD / DTS:X",
+            "truehd" to "Dolby TrueHD",
+        )
+        val ALL_PASSTHROUGH_CODECS: Set<String> = PASSTHROUGH_CODEC_OPTIONS.map { it.first }.toSet()
+
+        val ACCENT_THEMES = listOf(
+            Triple(ACCENT_BLUE, "Cinema Blue", 0xFF4F9CF9.toInt()),
+            Triple(ACCENT_GOLD, "Amber Gold", 0xFFE5A93C.toInt()),
+            Triple(ACCENT_EMERALD, "Emerald", 0xFF10B981.toInt()),
+            Triple(ACCENT_VIOLET, "Violet", 0xFF8B5CF6.toInt()),
+            Triple(ACCENT_ROSE, "Crimson Rose", 0xFFF43F5E.toInt()),
+        )
 
         const val SUB_MODE_AUTO = "auto"
         const val SUB_MODE_ALWAYS = "always"
@@ -181,7 +229,14 @@ class TvSettingsStore internal constructor(
                 val p = pref.trim().lowercase()
                 if (p.isEmpty()) return@any true
                 val aliases = LANG_ALIASES[p] ?: listOf(p)
-                aliases.any { a -> lang == a || lang.startsWith("$a-") || label.contains(a) }
+                aliases.any { a ->
+                    if (lang.isNotEmpty()) {
+                        lang == a || lang.startsWith("$a-") || lang.startsWith("${a}_")
+                    } else {
+                        // Only match full language words (>=4 chars) in title when ISO code is missing.
+                        a.length >= 4 && Regex("\\b${Regex.escape(a)}\\b").containsMatchIn(label)
+                    }
+                }
             }
         }
 

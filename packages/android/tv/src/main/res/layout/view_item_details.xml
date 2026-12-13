@@ -189,14 +189,17 @@
                         android:layout_height="44dp"
                         android:layout_marginStart="10dp"
                         android:background="@drawable/bg_tv_button"
+                        android:drawablePadding="8dp"
+                        android:drawableStart="@drawable/ic_nav_favourites"
+                        android:drawableTint="@color/tv_button_text"
                         android:nextFocusRight="@id/btn_favourite"
                         android:nextFocusUp="@id/btn_favourite"
                         android:paddingStart="16dp"
                         android:paddingEnd="16dp"
-                        android:text="♥"
+                        android:text="Favourite"
                         android:textAllCaps="false"
                         android:textColor="@color/tv_button_text"
-                        android:textSize="14sp" />
+                        android:textSize="13sp" />
                 </LinearLayout>
 
                 <TextView

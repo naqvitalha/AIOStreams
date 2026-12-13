@@ -71,6 +71,7 @@ class NativeSeekPreview(
         playheadMs: Long,
         durationMs: Long = 0L,
         buffering: Boolean,
+        chapterTimesMs: LongArray = LongArray(0),
     ) {
         if (released || !url.startsWith("http", ignoreCase = true)) return
         val gen = openGen.incrementAndGet()
@@ -115,7 +116,7 @@ class NativeSeekPreview(
                 } else {
                     handle = opened
                     runCatching { Thumbnails.prepare(opened, playheadMs.coerceAtLeast(0L)) }
-                    val schedule = buildPrefetchSchedule(durationMs, playheadMs)
+                    val schedule = buildPrefetchSchedule(durationMs, playheadMs, chapterTimesMs)
                     if (schedule.isNotEmpty()) {
                         runCatching { Thumbnails.wantRow(opened, schedule, true) }
                     }
@@ -196,7 +197,25 @@ class NativeSeekPreview(
         worker.shutdown()
     }
 
-    private fun findNearestCached(targetMs: Long): Pair<Long, File>? = synchronized(cacheLock) {
+    /** Decodes a tiny (~10 KB) RGB_565 thumbnail for a chapter if already cached nearby on disk. */
+    fun cachedChapterThumbnail(positionMs: Long): Bitmap? {
+        val nearest = findNearestCached(positionMs, maxGapMs = 60_000L) ?: return null
+        return runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(nearest.second.path, opts)
+            var sample = 1
+            while (opts.outWidth / sample > 160) sample *= 2
+            BitmapFactory.decodeFile(
+                nearest.second.path,
+                BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inSampleSize = sample
+                },
+            )
+        }.getOrNull()
+    }
+
+    private fun findNearestCached(targetMs: Long, maxGapMs: Long = MAX_NEAREST_GAP_MS): Pair<Long, File>? = synchronized(cacheLock) {
         if (cachedFrames.isEmpty()) return null
         val floor = cachedFrames.floorEntry(targetMs)
         val ceil = cachedFrames.ceilingEntry(targetMs)
@@ -206,7 +225,7 @@ class NativeSeekPreview(
             (targetMs - floor.key) <= (ceil.key - targetMs) -> floor
             else -> ceil
         } ?: return null
-        if (kotlin.math.abs(best.key - targetMs) > MAX_NEAREST_GAP_MS) return null
+        if (kotlin.math.abs(best.key - targetMs) > maxGapMs) return null
         best.key to best.value
     }
 
@@ -294,30 +313,33 @@ class NativeSeekPreview(
         @Volatile
         var cachedCaPem: ByteArray? = null
 
-        /** Coarse-to-fine schedule (~48 frames): covers whole video quickly first, then fills gaps. */
-        fun buildPrefetchSchedule(durationMs: Long, playheadMs: Long): LongArray {
+        /** Low-RAM coarse storyboard (<=16 frames) + chapter points so Firestick lmkd never SIGKILLs 4K playback. */
+        fun buildPrefetchSchedule(durationMs: Long, playheadMs: Long, chapterTimesMs: LongArray = LongArray(0)): LongArray {
             if (durationMs < 60_000L) return LongArray(0)
-            val seen = LinkedHashSet<Long>(52)
+            val seen = LinkedHashSet<Long>(20)
             fun addClamped(ms: Long) {
+                if (seen.size >= 16) return
                 val clamped = ms.coerceIn(5_000L, (durationMs - 5_000L).coerceAtLeast(5_000L))
                 val bucket = (clamped / 10_000L) * 10_000L
                 seen.add(bucket)
             }
-            // Pass 1: 12 coarse points across the whole video for instant fast-seek coverage.
-            val coarseStep = (durationMs / 12L).coerceAtLeast(30_000L)
+            // Pass 1: 8 coarse points across the entire video for instant fast-seek coverage.
+            val coarseStep = (durationMs / 8L).coerceAtLeast(45_000L)
             var t = coarseStep / 2
-            while (t < durationMs) {
+            while (t < durationMs && seen.size < 8) {
                 addClamped(t)
                 t += coarseStep
             }
-            // Pass 2: 6 near-playhead points ahead of current position.
-            for (i in 1..6) addClamped(playheadMs + i * 30_000L)
-            // Pass 3: Fill in finer ~2-minute intervals across the full video (capped at 48 total).
-            val fineStep = (durationMs / 48L).coerceAtLeast(30_000L)
-            t = fineStep
-            while (t < durationMs && seen.size < 48) {
-                addClamped(t)
-                t += fineStep
+            // Pass 2: Preload chapter thumbnails (up to 6 chapters) so Chapters menu shows previews.
+            for (chMs in chapterTimesMs) {
+                if (seen.size >= 14) break
+                addClamped(chMs + 3_000L)
+            }
+            // Pass 3: Fill remaining slots ahead of current playhead.
+            var ahead = 1
+            while (seen.size < 16 && ahead <= 4) {
+                addClamped(playheadMs + ahead * 45_000L)
+                ahead++
             }
             return seen.toLongArray()
         }

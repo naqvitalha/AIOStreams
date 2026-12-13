@@ -602,7 +602,8 @@ class ItemDetailsView(
         binding.btnWatched.text = if (pageItem.userData?.played == true) "✓ Watched" else "Mark Watched"
         val showFav = isFav || pageItem.type == "Movie" || pageItem.type == "Series" || pageItem.type == "TvChannel"
         binding.btnFavourite.visibility = if (showFav) View.VISIBLE else View.GONE
-        binding.btnFavourite.text = if (isFav) "♥ Favourited" else "♡ Favourite"
+        binding.btnFavourite.text = if (isFav) "Favourited" else "Favourite"
+        binding.btnFavourite.isSelected = isFav
         // Always clamp Right on whichever action button is rightmost so focus never jumps to Cast.
         binding.btnWatched.nextFocusRightId = if (showFav) binding.btnFavourite.id else binding.btnWatched.id
     }

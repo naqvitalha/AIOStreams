@@ -154,6 +154,14 @@ class SettingsScreenView(
             summary = "Pass Dolby/DTS directly to your TV or AVR over HDMI",
             value = passthroughLabel(settings.passthroughMode),
         ) { pickPassthrough() }
+        if (settings.passthroughMode != TvSettingsStore.PASSTHROUGH_OFF) {
+            rows += Row.Action(
+                id = "passthrough_codecs",
+                title = "Passthrough Audio Formats",
+                summary = "Uncheck formats your TV/AVR doesn't support (e.g. DTS-HD) to decode safely",
+                value = passthroughCodecsSummary(settings.passthroughCodecs),
+            ) { pickPassthroughCodecs() }
+        }
         rows += Row.Action(
             id = "dialogue_boost",
             title = "Dialogue Boost",
@@ -202,6 +210,14 @@ class SettingsScreenView(
             settings.filterTracksToPreferred = !settings.filterTracksToPreferred
             rebuildRows()
         }
+
+        rows += Row.Header("Appearance")
+        rows += Row.Action(
+            id = "accent_theme",
+            title = "Accent Color Theme",
+            summary = "Changes the player seek bar and accent highlights",
+            value = TvSettingsStore.ACCENT_THEMES.firstOrNull { it.first == settings.accentTheme }?.second ?: "Cinema Blue",
+        ) { pickAccentTheme() }
 
         rows += Row.Header("Account")
         if (phase.info.hasFeature("users")) {
@@ -269,6 +285,39 @@ class SettingsScreenView(
         )
         showChoices("Audio Passthrough", options.map { it.second }, options.indexOfFirst { it.first == settings.passthroughMode }) { idx ->
             settings.passthroughMode = options[idx].first
+            rebuildRows()
+        }
+    }
+
+    private fun pickPassthroughCodecs() {
+        val enabled = settings.passthroughCodecs
+        val options = TvSettingsStore.PASSTHROUGH_CODEC_OPTIONS
+        val labels = options.map { (code, name) ->
+            val mark = if (code in enabled) "☑  " else "☐  "
+            mark + name
+        }
+        showChoices("Passthrough Formats", labels, -1) { idx ->
+            val code = options[idx].first
+            val next = enabled.toMutableSet()
+            if (code in next) next.remove(code) else next.add(code)
+            settings.passthroughCodecs = next
+            rebuildRows()
+            pickPassthroughCodecs()
+        }
+    }
+
+    private fun passthroughCodecsSummary(codecs: Set<String>): String {
+        if (codecs.isEmpty()) return "None"
+        if (codecs.size == TvSettingsStore.ALL_PASSTHROUGH_CODECS.size) return "All"
+        return TvSettingsStore.PASSTHROUGH_CODEC_OPTIONS
+            .filter { it.first in codecs }
+            .joinToString(", ") { it.first.uppercase() }
+    }
+
+    private fun pickAccentTheme() {
+        val options = TvSettingsStore.ACCENT_THEMES
+        showChoices("Accent Color Theme", options.map { it.second }, options.indexOfFirst { it.first == settings.accentTheme }) { idx ->
+            settings.accentTheme = options[idx].first
             rebuildRows()
         }
     }

@@ -236,7 +236,7 @@ class NativePlayerController(
         val passthroughList = if (s.passthroughMode == TvSettingsStore.PASSTHROUGH_OFF) {
             emptyList()
         } else {
-            DEFAULT_PASSTHROUGH
+            s.passthroughCodecs.toList()
         }
         playerSettings = playerSettings.copy(
             passthrough = passthroughList,
@@ -469,12 +469,11 @@ class NativePlayerController(
         playerWindow.setImmersive(true)
         playerWindow.keepAwake(true)
 
-        val directHttp = !req.streamsItself &&
-            !source.path.isNullOrBlank() &&
-            source.path.startsWith("http", ignoreCase = true)
+        // Fast path: on AIOStreams (!streamsItself), /Videos/{id}/stream?MediaSourceId=... already
+        // resolves and redirects directly without waiting for a second blocking PlaybackInfo round-trip.
+        val canStartImmediately = !req.streamsItself && source.id.isNotBlank()
 
-        if (directHttp) {
-            // Fast path: direct HTTP(S) URL already present — start immediately while registering sourceId in background.
+        if (canStartImmediately) {
             loadIntoEngine(gen, req, source, req.playSessionId, startMs, targetEngine)
             resolveJob = scope.launch {
                 val resolved = suspendRunCatching {
@@ -994,7 +993,7 @@ class NativePlayerController(
         private const val NEXT_EP_PREFETCH_LEAD_MS = 120_000L
         private const val SKIP_SNAP_MS = 1000.0
         private const val LOW_RAM_THRESHOLD_BYTES = 2_300_000_000L
-        private const val LOW_RAM_CACHE_MB = 40
+        private const val LOW_RAM_CACHE_MB = 24
         private val DEFAULT_PASSTHROUGH = listOf("ac3", "eac3", "dts", "dts-hd", "truehd")
     }
 }

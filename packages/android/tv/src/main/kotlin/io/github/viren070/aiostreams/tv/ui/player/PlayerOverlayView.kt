@@ -1,6 +1,7 @@
 package io.github.viren070.aiostreams.tv.ui.player
 
 import android.app.Dialog
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.text.format.DateFormat
@@ -87,6 +88,11 @@ class PlayerOverlayView(
     }
 
     init {
+        val accentColor = (context.applicationContext as TvApp).settingsStore.accentColorInt()
+        binding.playerProgress.progressTintList = ColorStateList.valueOf(accentColor)
+        binding.playerProgress.setOnFocusChangeListener { _, hasFocus ->
+            updateSeekThumbScale(hasFocus || scrubbing)
+        }
         binding.playerBtnPlayPause.setOnClickListener {
             controller.togglePause()
             showControls(requestFocus = false)
@@ -301,7 +307,8 @@ class PlayerOverlayView(
         } else if (url != null && url != openedPreviewUrl && state.started && !state.buffering) {
             openedPreviewUrl = url
             clearPreviewImage()
-            seekPreview.open(url, state.streamHeaders, state.positionMs, state.durationMs, state.buffering)
+            val chapterTimes = state.chapters.map { it.startMs.toLong() }.toLongArray()
+            seekPreview.open(url, state.streamHeaders, state.positionMs, state.durationMs, state.buffering, chapterTimes)
         }
         if (state.buffering != prev.buffering) {
             seekPreview.setBuffering(state.buffering)
@@ -326,8 +333,11 @@ class PlayerOverlayView(
         }
 
         if (state.paused != prev.paused) {
-            binding.playerBtnPlayPause.text = if (state.paused) "Play" else "Pause"
+            binding.playerBtnPlayPause.setImageResource(
+                if (state.paused) R.drawable.ic_player_play else R.drawable.ic_player_pause,
+            )
         }
+        binding.playerPauseBadge.isVisible = state.paused && state.started && !state.buffering && !scrubbing && state.error == null
         if (state.speed != prev.speed || state.fit != prev.fit) {
             val speedLabel = if (state.speed == 1.0) "1×" else "${state.speed}×"
             val fitLabel = when (state.fit) {
@@ -419,7 +429,8 @@ class PlayerOverlayView(
         val url = lastState.streamUrl
         if (url != null && openedPreviewUrl != url && controller.currentLaunch?.isLive != true) {
             openedPreviewUrl = url
-            seekPreview.open(url, lastState.streamHeaders, lastState.positionMs, lastState.durationMs, lastState.buffering)
+            val chapterTimes = lastState.chapters.map { it.startMs.toLong() }.toLongArray()
+            seekPreview.open(url, lastState.streamHeaders, lastState.positionMs, lastState.durationMs, lastState.buffering, chapterTimes)
         }
 
         val now = SystemClock.uptimeMillis()
@@ -701,7 +712,8 @@ class PlayerOverlayView(
             val title = ch.title?.takeIf { it.isNotBlank() } ?: "Chapter ${idx + 1}"
             "$time  ·  $title"
         }
-        showListDialog("Chapters", labels, currentIdx) { which ->
+        val thumbs = chapters.map { ch -> seekPreview.cachedChapterThumbnail(ch.startMs.toLong()) }
+        showListDialog("Chapters", labels, currentIdx, thumbnails = thumbs) { which ->
             controller.seekTo(chapters[which].startMs.toLong())
         }
     }
@@ -743,7 +755,13 @@ class PlayerOverlayView(
         }
     }
 
-    private fun showListDialog(title: String, labels: List<String>, selectedIdx: Int = -1, onSelect: (Int) -> Unit) {
+    private fun showListDialog(
+        title: String,
+        labels: List<String>,
+        selectedIdx: Int = -1,
+        thumbnails: List<Bitmap?>? = null,
+        onSelect: (Int) -> Unit,
+    ) {
         autoHideJob?.cancel()
         activeDialog?.dismiss()
         activeDialog = TvContextMenu.show(
@@ -751,12 +769,28 @@ class PlayerOverlayView(
             title = title,
             items = labels,
             selectedIndex = selectedIdx,
+            thumbnails = thumbnails,
             onDismiss = {
                 activeDialog = null
                 scheduleAutoHide()
             },
             onPick = onSelect,
         )
+    }
+
+    private fun updateSeekThumbScale(active: Boolean) {
+        val scale = if (active) 1.35f else 0.8f
+        binding.playerSeekThumb.animate().cancel()
+        binding.playerSeekThumb.animate().scaleX(scale).scaleY(scale).setDuration(90L).start()
+    }
+
+    private fun updateSeekThumbPosition(posMs: Long, durMs: Long) {
+        val barWidth = binding.playerProgress.width
+        val thumbW = binding.playerSeekThumb.width
+        if (barWidth <= 0 || durMs <= 0L) return
+        val fraction = (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+        val maxX = (barWidth - thumbW).coerceAtLeast(0).toFloat()
+        binding.playerSeekThumb.translationX = (fraction * barWidth - thumbW / 2f).coerceIn(0f, maxX)
     }
 
     // endregion
@@ -778,6 +812,8 @@ class PlayerOverlayView(
             } else {
                 0
             }
+            updateSeekThumbPosition(posMs, durMs)
+            updateSeekThumbScale(binding.playerProgress.hasFocus() || scrubbing)
         }
         val nowMs = System.currentTimeMillis()
         val minute = nowMs / 60_000L

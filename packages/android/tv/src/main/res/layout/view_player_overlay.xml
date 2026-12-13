@@ -80,6 +80,23 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- Clean centered pause indicator shown while paused -->
+    <FrameLayout
+        android:id="@+id/player_pause_badge"
+        android:layout_width="74dp"
+        android:layout_height="74dp"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_badge_circle"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_gravity="center"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_player_pause" />
+    </FrameLayout>
+
     <!-- Center buffering / failover indicator -->
     <LinearLayout
         android:id="@+id/player_buffering_box"
@@ -323,19 +340,34 @@
         android:paddingTop="18dp"
         android:paddingBottom="22dp">
 
-        <ProgressBar
-            android:id="@+id/player_progress"
-            style="?android:attr/progressBarStyleHorizontal"
+        <FrameLayout
+            android:id="@+id/player_seek_track"
             android:layout_width="match_parent"
-            android:layout_height="16dp"
-            android:background="@drawable/bg_seek_focus"
-            android:focusable="true"
-            android:max="1000"
-            android:nextFocusDown="@+id/player_btn_play_pause"
-            android:paddingHorizontal="4dp"
-            android:paddingVertical="4dp"
-            android:progressBackgroundTint="#44FFFFFF"
-            android:progressTint="@color/tv_accent" />
+            android:layout_height="22dp"
+            android:clipChildren="false"
+            android:clipToPadding="false">
+
+            <ProgressBar
+                android:id="@+id/player_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="6dp"
+                android:layout_gravity="center_vertical"
+                android:focusable="true"
+                android:max="1000"
+                android:nextFocusDown="@+id/player_btn_play_pause"
+                android:progressBackgroundTint="#44FFFFFF"
+                android:progressTint="@color/tv_accent" />
+
+            <View
+                android:id="@+id/player_seek_thumb"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:layout_gravity="center_vertical|start"
+                android:background="@drawable/bg_seek_thumb"
+                android:scaleX="0.8"
+                android:scaleY="0.8" />
+        </FrameLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -354,19 +386,16 @@
                 android:textColor="@color/tv_text_secondary"
                 android:textSize="13sp" />
 
-            <Button
+            <ImageButton
                 android:id="@+id/player_btn_play_pause"
-                android:layout_width="wrap_content"
+                android:layout_width="48dp"
                 android:layout_height="38dp"
                 android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_tv_button"
-                android:minWidth="84dp"
-                android:paddingHorizontal="14dp"
-                android:text="Pause"
-                android:textAllCaps="false"
-                android:textColor="@color/tv_button_text"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:contentDescription="Play or Pause"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_player_pause"
+                android:tint="@color/tv_button_text" />
 
             <Button
                 android:id="@+id/player_btn_audio"

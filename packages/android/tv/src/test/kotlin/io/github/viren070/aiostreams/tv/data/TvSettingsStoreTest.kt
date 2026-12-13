@@ -54,6 +54,19 @@ class TvSettingsStoreTest {
         assertEquals(1.0, store.subtitleScale, 0.001)
         store.subtitleScale = 1.25
         assertEquals(1.25, store.subtitleScale, 0.001)
+
+        // Preferred language matching must not false-match Ukrainian/French/Commentary for English.
+        assertTrue(TvSettingsStore.matchesPreferredLanguage("eng", "English 5.1", listOf("eng")))
+        assertTrue(TvSettingsStore.matchesPreferredLanguage("en-US", "English", listOf("eng")))
+        assertFalse(TvSettingsStore.matchesPreferredLanguage("ukr", "Ukrainian (Enhanced)", listOf("eng")))
+        assertFalse(TvSettingsStore.matchesPreferredLanguage("fre", "French 5.1", listOf("eng")))
+        assertFalse(TvSettingsStore.matchesPreferredLanguage("", "Director Commentary", listOf("eng")))
+
+        // Per-codec passthrough allows unchecking dts-hd cleanly.
+        assertTrue("dts-hd" in store.passthroughCodecs)
+        store.passthroughCodecs = store.passthroughCodecs - "dts-hd"
+        assertFalse("dts-hd" in store.passthroughCodecs)
+        assertTrue("ac3" in store.passthroughCodecs)
     }
 
     private class InMemoryPrefs : SharedPreferences {
