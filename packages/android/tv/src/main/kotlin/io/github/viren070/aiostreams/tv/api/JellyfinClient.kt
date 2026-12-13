@@ -249,6 +249,7 @@ class JellyfinClient(
         includeItemTypes: String?,
         startIndex: Int = 0,
         limit: Int = 20,
+        recursive: Boolean = true,
         sortBy: String? = null,
         descending: Boolean = false,
     ): BaseItemQueryResult =
@@ -261,7 +262,7 @@ class JellyfinClient(
                 put("StartIndex", startIndex.toString())
                 put("Limit", limit.toString())
                 if (!includeItemTypes.isNullOrBlank()) put("IncludeItemTypes", includeItemTypes)
-                put("Recursive", "true")
+                if (recursive) put("Recursive", "true")
                 put("EnableTotalRecordCount", "true")
                 if (!sortBy.isNullOrBlank()) {
                     put("SortBy", sortBy)
@@ -315,6 +316,81 @@ class JellyfinClient(
             path = "/UserItems/${encodePathSegment(seriesId)}/Rating",
             query = mapOf("userId" to userId, "Likes" to (!dropped).toString()),
         )
+    }
+
+    suspend fun seasons(userId: String, seriesId: String): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/Shows/${encodePathSegment(seriesId)}/Seasons",
+            query = mapOf("userId" to userId),
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
+    suspend fun episodes(userId: String, seriesId: String, seasonId: String? = null): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/Shows/${encodePathSegment(seriesId)}/Episodes",
+            query = mapOf(
+                "userId" to userId,
+                "SeasonId" to seasonId,
+                "Fields" to "Overview,PrimaryImageAspectRatio",
+            ),
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
+    suspend fun nextUpForSeries(userId: String, seriesId: String): BaseItemDto? =
+        request(
+            method = "GET",
+            path = "/Shows/NextUp",
+            query = mapOf(
+                "userId" to userId,
+                "SeriesId" to seriesId,
+                "Limit" to "1",
+            ),
+            deserializer = BaseItemQueryResult.serializer(),
+        ).items.firstOrNull()
+
+    suspend fun similarItems(userId: String, itemId: String, limit: Int = 20): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/Items/${encodePathSegment(itemId)}/Similar",
+            query = mapOf(
+                "userId" to userId,
+                "Limit" to limit.toString(),
+            ),
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
+    suspend fun playbackInfo(
+        userId: String,
+        itemId: String,
+        sourceId: String? = null,
+        refresh: Boolean = false,
+        skipSubtitles: Boolean = true,
+        full: Boolean = false,
+    ): PlaybackInfoResponse {
+        val body = PlaybackInfoRequest(
+            userId = userId,
+            mediaSourceId = sourceId,
+            fresh = if (sourceId == null) true else null,
+            refresh = if (refresh) true else null,
+            skipSubtitles = if (skipSubtitles) true else null,
+            allVersions = true,
+            enableRequiredHttpHeaders = true,
+        )
+        val query = buildMap {
+            put("userId", userId)
+            if (sourceId == null && !full) {
+                put("MediaSourceFields", LISTED_SOURCE_FIELDS)
+            }
+        }
+        return request(
+            method = "POST",
+            path = "/Items/${encodePathSegment(itemId)}/PlaybackInfo",
+            query = query,
+            jsonBody = json.encodeToString(PlaybackInfoRequest.serializer(), body),
+            deserializer = PlaybackInfoResponse.serializer(),
+        ).normalized()
     }
 
     private suspend fun <Res> request(
@@ -396,6 +472,7 @@ class JellyfinClient(
     companion object {
         const val CLIENT_NAME = "AIOStreams Android TV"
         const val PIN_REQUIRED = "PIN required"
+        private const val LISTED_SOURCE_FIELDS = "Id,Type,Name,Path,RunTimeTicks,aiostreams"
 
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val EMPTY_BODY = ByteArray(0).toRequestBody(null)
@@ -406,6 +483,7 @@ class JellyfinClient(
             ignoreUnknownKeys = true
             isLenient = true
             explicitNulls = false
+            encodeDefaults = true
             coerceInputValues = true
         }
 

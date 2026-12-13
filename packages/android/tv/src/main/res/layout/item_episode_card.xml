@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/episode_root"
+    android:layout_width="236dp"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="6dp"
+    android:layout_marginTop="4dp"
+    android:layout_marginEnd="6dp"
+    android:layout_marginBottom="4dp"
+    android:clickable="true"
+    android:focusable="true"
+    android:orientation="vertical">
+
+    <FrameLayout
+        android:id="@+id/episode_thumb_frame"
+        android:layout_width="236dp"
+        android:layout_height="132dp"
+        android:duplicateParentState="true"
+        android:foreground="@drawable/bg_poster_focus"
+        android:padding="2dp">
+
+        <ImageView
+            android:id="@+id/episode_thumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_poster_surface"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop" />
+
+        <TextView
+            android:id="@+id/episode_watched"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="6dp"
+            android:background="#CC0B0D12"
+            android:gravity="center"
+            android:text="✓"
+            android:textColor="@color/tv_accent"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <View
+            android:id="@+id/episode_progress_fill"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_gravity="bottom"
+            android:background="@color/tv_accent"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/episode_title"
+        android:layout_width="match_parent"
+        android:layout_height="20dp"
+        android:layout_marginTop="6dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/tv_text_primary"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/episode_meta"
+        android:layout_width="match_parent"
+        android:layout_height="17dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/tv_text_secondary"
+        android:textSize="11sp" />
+
+    <TextView
+        android:id="@+id/episode_overview"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textColor="@color/tv_text_secondary"
+        android:textSize="11sp" />
+</LinearLayout>

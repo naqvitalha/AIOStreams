@@ -7,27 +7,48 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
+import io.github.viren070.aiostreams.tv.api.BaseItemDto
 import io.github.viren070.aiostreams.tv.data.HomeRepository
 import io.github.viren070.aiostreams.tv.data.SessionManager
 import io.github.viren070.aiostreams.tv.data.SessionPhase
+import io.github.viren070.aiostreams.tv.data.StreamPrefetchCache
 import io.github.viren070.aiostreams.tv.databinding.ViewTvShellBinding
+import io.github.viren070.aiostreams.tv.ui.details.ItemDetailsView
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import java.lang.ref.WeakReference
 
 class TvShellView(
-    inflater: LayoutInflater,
+    private val inflater: LayoutInflater,
     parent: ViewGroup,
     private val phase: SessionPhase.Ready,
     private val session: SessionManager,
-    scope: CoroutineScope,
+    parentScope: CoroutineScope,
 ) {
     val binding = ViewTvShellBinding.inflate(inflater, parent, false)
     private val context = parent.context
+    private val shellScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.Main.immediate)
     private val collapsedWidthPx = (60 * context.resources.displayMetrics.density).toInt()
     private val expandedWidthPx = (196 * context.resources.displayMetrics.density).toInt()
     private var railExpanded = false
     private var activeDialog: AlertDialog? = null
 
+    private val prefetchCache = StreamPrefetchCache(
+        client = phase.client,
+        userId = phase.user.id,
+        scope = shellScope,
+    )
+
     private val homeScreen: HomeScreenView
+
+    /** Lightweight DTO backstack: keeps at most ONE live ItemDetailsView mounted to protect 1.63 GB RAM. */
+    private val detailsHistory = ArrayList<BaseItemDto>()
+    private var activeDetails: ItemDetailsView? = null
+    private var homeReturnFocus: WeakReference<View>? = null
+
     private val navEntries: List<Pair<TextView, Pair<String, String>>>
     private val syncRailFocusRunnable = Runnable {
         setRailExpanded(binding.navRail.hasFocus())
@@ -46,15 +67,9 @@ class TvShellView(
             inflater = inflater,
             parent = binding.shellContent,
             repo = repo,
-            parentScope = scope,
-            isRailFocused = { binding.navRail.hasFocus() },
-            onOpenItem = { item ->
-                Toast.makeText(
-                    context,
-                    "${item.displayTitle} (Details screen arrives in Checkpoint 3)",
-                    Toast.LENGTH_SHORT,
-                ).show()
-            },
+            parentScope = shellScope,
+            isRailFocused = { binding.navRail.hasFocus() || activeDetails != null },
+            onOpenItem = ::openDetails,
         )
         binding.shellContent.addView(homeScreen.binding.root)
 
@@ -88,6 +103,7 @@ class TvShellView(
         }
 
         binding.navHome.setOnClickListener {
+            closeAllDetails()
             homeScreen.focusCurrentContent()
         }
         binding.navSearch.setOnClickListener {
@@ -109,8 +125,12 @@ class TvShellView(
         binding.navSettings.setOnClickListener { openQuickAccountMenu() }
     }
 
-    /** Back from Home rows jumps focus to the TV rail; Back from the rail lets the Activity exit. */
+    /** Back pops Details -> jumps focus to TV rail -> lets Activity exit. */
     fun handleBack(): Boolean {
+        if (activeDetails != null) {
+            popTopDetails()
+            return true
+        }
         if (!binding.navRail.hasFocus()) {
             binding.navHome.requestFocus()
             return true
@@ -122,7 +142,90 @@ class TvShellView(
         binding.navRail.removeCallbacks(syncRailFocusRunnable)
         activeDialog?.dismiss()
         activeDialog = null
+        detachActiveDetails()
+        detailsHistory.clear()
+        homeReturnFocus = null
+        prefetchCache.clear()
         homeScreen.destroy()
+        shellScope.cancel()
+    }
+
+    private fun openDetails(item: BaseItemDto) {
+        if (activeDetails == null) {
+            homeReturnFocus = WeakReference(binding.shellRoot.findFocus())
+            homeScreen.binding.root.visibility = View.GONE
+            binding.navRail.visibility = View.GONE
+            binding.railScrim.visibility = View.INVISIBLE
+        } else {
+            detachActiveDetails()
+        }
+        if (detailsHistory.size >= MAX_DETAILS_HISTORY) {
+            detailsHistory.removeAt(0)
+        }
+        detailsHistory.add(item)
+        mountDetails(item)
+    }
+
+    private fun mountDetails(item: BaseItemDto) {
+        val details = ItemDetailsView(
+            inflater = inflater,
+            parent = binding.shellRoot,
+            initialItem = item,
+            client = phase.client,
+            userId = phase.user.id,
+            prefetchCache = prefetchCache,
+            parentScope = shellScope,
+            onPlayItem = { target, startMs ->
+                val cached = prefetchCache.peek(target.id)
+                val count = cached?.mediaSources?.size
+                val msg = if (count != null) {
+                    "${target.displayTitle}: $count streams prefetched (Playback arrives in Checkpoint 4)"
+                } else {
+                    "${target.displayTitle} (Playback arrives in Checkpoint 4; start=${startMs / 1000}s)"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            },
+            onOpenItem = ::openDetails,
+            onWatchStateChanged = { itemId, played, isFav ->
+                homeScreen.applyWatchStateChange(itemId, played, isFav)
+            },
+        )
+        activeDetails = details
+        binding.shellRoot.addView(details.binding.root)
+    }
+
+    private fun detachActiveDetails() {
+        val cur = activeDetails ?: return
+        activeDetails = null
+        binding.shellRoot.removeView(cur.binding.root)
+        cur.destroy()
+    }
+
+    private fun popTopDetails() {
+        detachActiveDetails()
+        if (detailsHistory.isNotEmpty()) {
+            detailsHistory.removeAt(detailsHistory.lastIndex)
+        }
+        val previous = detailsHistory.lastOrNull()
+        if (previous != null) {
+            mountDetails(previous)
+        } else {
+            homeScreen.binding.root.visibility = View.VISIBLE
+            binding.navRail.visibility = View.VISIBLE
+            val saved = homeReturnFocus?.get()?.takeIf { it.isAttachedToWindow }
+            homeReturnFocus = null
+            if (saved?.requestFocus() != true) {
+                homeScreen.focusCurrentContent()
+            }
+        }
+    }
+
+    private fun closeAllDetails() {
+        detachActiveDetails()
+        detailsHistory.clear()
+        homeReturnFocus = null
+        homeScreen.binding.root.visibility = View.VISIBLE
+        binding.navRail.visibility = View.VISIBLE
     }
 
     private fun setRailExpanded(expanded: Boolean) {
@@ -156,5 +259,9 @@ class TvShellView(
             .setItems(labels) { _, which -> actions[which].second() }
             .setOnDismissListener { activeDialog = null }
             .show()
+    }
+
+    companion object {
+        private const val MAX_DETAILS_HISTORY = 10
     }
 }

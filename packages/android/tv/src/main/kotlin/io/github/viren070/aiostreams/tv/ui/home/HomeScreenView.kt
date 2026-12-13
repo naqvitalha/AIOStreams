@@ -95,6 +95,46 @@ class HomeScreenView(
         return binding.rowsList.requestFocus()
     }
 
+    fun applyWatchStateChange(itemId: String, played: Boolean?, isFavorite: Boolean?) {
+        repo.invalidateDetails(itemId)
+        for (i in rows.indices) {
+            val row = rows[i]
+            if (row.items.any { it.id == itemId }) {
+                val updated = row.items.map { entry ->
+                    if (entry.id == itemId) {
+                        val cur = entry.userData ?: UserItemDataDto()
+                        entry.copy(
+                            userData = cur.copy(
+                                played = played ?: cur.played,
+                                isFavorite = isFavorite ?: cur.isFavorite,
+                                playbackPositionTicks = if (played == true) 0L else cur.playbackPositionTicks,
+                                playedPercentage = if (played == true) null else cur.playedPercentage,
+                            ),
+                        )
+                    } else {
+                        entry
+                    }
+                }
+                rows[i] = row.copy(items = updated)
+            }
+        }
+        publishRows()
+        refreshContinue()
+    }
+
+    fun refreshContinue() {
+        screenScope.launch {
+            val refreshed = repo.refreshContinueRows() ?: return@launch
+            val (continueItems, nextUpItems) = refreshed
+            replaceOrInsertDynamicRow("resume", "Continue Watching", continueItems, index = 0)
+            if (!repo.mergeNextUp) {
+                val nextIdx = if (rows.firstOrNull()?.id == "resume") 1 else 0
+                replaceOrInsertDynamicRow("next-up", "Next Up", nextUpItems, index = nextIdx)
+            }
+            publishRows()
+        }
+    }
+
     fun destroy() {
         activeDialog?.dismiss()
         activeDialog = null
