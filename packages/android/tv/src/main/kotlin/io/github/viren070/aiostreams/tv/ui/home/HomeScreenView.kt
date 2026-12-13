@@ -219,7 +219,7 @@ class HomeScreenView(
                 rows.addAll(merged)
                 publishRows()
             }
-            prefetchNextCatalogs(3)
+            drainCatalogQueue()
             if (lastHeroId == null) {
                 rows.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.let { first ->
                     lastHeroId = first.id
@@ -234,19 +234,17 @@ class HomeScreenView(
         if (row.parentId != null && !row.loadedOnce) {
             ensureRowLoaded(row)
         }
-        // Whenever the user approaches the bottom of loaded rows, prefetch the next 2 unloaded catalogs.
         if (visibleIndex >= adapter.itemCount - 2) {
-            prefetchNextCatalogs(2)
+            drainCatalogQueue()
         }
     }
 
-    private fun prefetchNextCatalogs(count: Int) {
-        var started = 0
+    /** Keeps up to 4 catalog fetches running concurrently until all Home rows are loaded. */
+    private fun drainCatalogQueue() {
         for (row in rows) {
+            if (loadingRowIds.size >= MAX_CONCURRENT_CATALOGS) break
             if (row.parentId != null && !row.loadedOnce && row.id !in loadingRowIds) {
                 ensureRowLoaded(row)
-                started++
-                if (started >= count) break
             }
         }
     }
@@ -261,7 +259,6 @@ class HomeScreenView(
                 if (idx >= 0) {
                     if (items.isEmpty()) {
                         rows.removeAt(idx)
-                        prefetchNextCatalogs(1)
                     } else {
                         rows[idx] = rows[idx].copy(
                             items = items,
@@ -294,6 +291,7 @@ class HomeScreenView(
                 }
             } finally {
                 loadingRowIds.remove(row.id)
+                drainCatalogQueue()
             }
         }
     }
@@ -567,5 +565,9 @@ class HomeScreenView(
             )
             if (existing >= 0) rows[existing] = row else rows.add(index.coerceAtMost(rows.size), row)
         }
+    }
+
+    private companion object {
+        const val MAX_CONCURRENT_CATALOGS = 4
     }
 }

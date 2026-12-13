@@ -21,6 +21,7 @@ import io.github.viren070.aiostreams.tv.databinding.ItemCatalogRowBinding
 import io.github.viren070.aiostreams.tv.databinding.ItemPosterCardBinding
 import io.github.viren070.aiostreams.tv.databinding.ItemWideCardBinding
 import io.github.viren070.aiostreams.tv.ui.FocusMemory
+import io.github.viren070.aiostreams.tv.ui.TvHorizontalLayoutManager
 
 private const val TYPE_WIDE = 0
 private const val TYPE_POSTER = 1
@@ -58,7 +59,7 @@ class HomeRowsAdapter(
             height = (rowHeightDp * density).toInt()
         }
         binding.rowCards.apply {
-            layoutManager = LinearLayoutManager(parent.context, RecyclerView.HORIZONTAL, false).apply {
+            layoutManager = TvHorizontalLayoutManager(parent.context, allowLeftEscapeAtStart = true).apply {
                 initialPrefetchItemCount = 6
                 // Return detached row cards to sharedCardPool and run onViewRecycled (Coil dispose).
                 recycleChildrenOnDetach = true

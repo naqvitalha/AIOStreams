@@ -22,6 +22,7 @@ import io.github.viren070.aiostreams.tv.data.DetailsLogic
 import io.github.viren070.aiostreams.tv.data.StreamPrefetchCache
 import io.github.viren070.aiostreams.tv.data.StreamSelection
 import io.github.viren070.aiostreams.tv.databinding.ViewItemDetailsBinding
+import io.github.viren070.aiostreams.tv.ui.TvHorizontalLayoutManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -172,15 +173,15 @@ class ItemDetailsView(
 
     private fun setupLists() {
         binding.seasonsList.apply {
-            layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+            layoutManager = TvHorizontalLayoutManager(context)
             adapter = seasonsAdapter
             itemAnimator = null
             setHasFixedSize(true)
             isNestedScrollingEnabled = false
         }
         binding.episodesList.apply {
-            layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false).apply {
-                initialPrefetchItemCount = 4
+            layoutManager = TvHorizontalLayoutManager(context).apply {
+                initialPrefetchItemCount = 6
                 recycleChildrenOnDetach = true
             }
             adapter = episodesAdapter
@@ -189,14 +190,15 @@ class ItemDetailsView(
             isNestedScrollingEnabled = false
         }
         binding.castList.apply {
-            layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+            layoutManager = TvHorizontalLayoutManager(context)
             adapter = castAdapter
             itemAnimator = null
             setHasFixedSize(true)
             isNestedScrollingEnabled = false
         }
         binding.collectionList.apply {
-            layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false).apply {
+            layoutManager = TvHorizontalLayoutManager(context).apply {
+                initialPrefetchItemCount = 6
                 recycleChildrenOnDetach = true
             }
             adapter = collectionAdapter
@@ -205,7 +207,8 @@ class ItemDetailsView(
             isNestedScrollingEnabled = false
         }
         binding.similarList.apply {
-            layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false).apply {
+            layoutManager = TvHorizontalLayoutManager(context).apply {
+                initialPrefetchItemCount = 6
                 recycleChildrenOnDetach = true
             }
             adapter = similarAdapter

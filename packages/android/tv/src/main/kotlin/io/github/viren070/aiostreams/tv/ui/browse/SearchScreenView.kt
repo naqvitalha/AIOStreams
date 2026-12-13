@@ -19,6 +19,7 @@ import io.github.viren070.aiostreams.tv.api.suspendRunCatching
 import io.github.viren070.aiostreams.tv.data.MediaTypeFilter
 import io.github.viren070.aiostreams.tv.databinding.ItemSeasonPillBinding
 import io.github.viren070.aiostreams.tv.databinding.ViewSearchBinding
+import io.github.viren070.aiostreams.tv.ui.TvHorizontalLayoutManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,7 +69,7 @@ class SearchScreenView(
             clipChildren = false
         }
         binding.searchRecentList.apply {
-            layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+            layoutManager = TvHorizontalLayoutManager(context, allowLeftEscapeAtStart = true)
             adapter = recentAdapter
             itemAnimator = null
             setHasFixedSize(true)
