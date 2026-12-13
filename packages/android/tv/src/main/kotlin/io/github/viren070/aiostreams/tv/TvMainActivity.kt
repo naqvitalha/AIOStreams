@@ -13,8 +13,8 @@ import io.github.viren070.aiostreams.tv.ui.auth.LoadingView
 import io.github.viren070.aiostreams.tv.ui.auth.ProfilesView
 import io.github.viren070.aiostreams.tv.ui.auth.ServersView
 import io.github.viren070.aiostreams.tv.ui.auth.SignInView
-import io.github.viren070.aiostreams.tv.ui.auth.SignedInView
 import io.github.viren070.aiostreams.tv.ui.auth.UnreachableView
+import io.github.viren070.aiostreams.tv.ui.home.TvShellView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +28,7 @@ class TvMainActivity : ComponentActivity() {
     private lateinit var session: SessionManager
 
     private var activeScreen: Any? = null
+    private var readySessionKey: String? = null
     private var lastBackPressMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,19 +68,15 @@ class TvMainActivity : ComponentActivity() {
                             if (profiles?.handleBack() == true) return
                             session.cancelProfilePicker()
                         }
-                        else -> {
-                            val now = SystemClock.uptimeMillis()
-                            if (now - lastBackPressMs <= 2000L) {
-                                moveTaskToBack(true)
-                            } else {
-                                lastBackPressMs = now
-                                Toast.makeText(
-                                    this@TvMainActivity,
-                                    "Press Back again to exit",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                        phase is SessionPhase.Ready -> {
+                            val shell = activeScreen as? TvShellView
+                            if (shell?.handleBack() == true) {
+                                lastBackPressMs = 0L
+                                return
                             }
+                            handleRootBackExit()
                         }
+                        else -> handleRootBackExit()
                     }
                 }
             },
@@ -97,9 +94,24 @@ class TvMainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        (activeScreen as? TvShellView)?.destroy()
         session.destroy()
         uiScope.cancel()
         super.onDestroy()
+    }
+
+    private fun handleRootBackExit() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastBackPressMs <= 2000L) {
+            moveTaskToBack(true)
+        } else {
+            lastBackPressMs = now
+            Toast.makeText(
+                this,
+                "Press Back again to exit",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
 
     private fun renderPhase(phase: SessionPhase) {
@@ -136,15 +148,25 @@ class TvMainActivity : ComponentActivity() {
                 view.bind(phase)
             }
             is SessionPhase.Ready -> {
-                val view = (activeScreen as? SignedInView) ?: SignedInView(layoutInflater, host, session).also {
-                    swapContent(it, it.binding.root)
+                val key = "${phase.server.base}|${phase.user.id}|${phase.client.token}"
+                if (activeScreen !is TvShellView || readySessionKey != key) {
+                    (activeScreen as? TvShellView)?.destroy()
+                    activeScreen = null
+                    readySessionKey = key
+                    val shell = TvShellView(layoutInflater, host, phase, session, uiScope)
+                    swapContent(shell, shell.binding.root)
                 }
-                view.bind(phase)
             }
         }
     }
 
     private fun swapContent(holder: Any, view: android.view.View) {
+        if (activeScreen !== holder) {
+            (activeScreen as? TvShellView)?.destroy()
+        }
+        if (holder !is TvShellView) {
+            readySessionKey = null
+        }
         activeScreen = holder
         binding.uiContainer.removeAllViews()
         binding.uiContainer.addView(view)

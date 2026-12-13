@@ -23,7 +23,6 @@ import io.github.viren070.aiostreams.tv.databinding.ViewLoadingBinding
 import io.github.viren070.aiostreams.tv.databinding.ViewProfilesBinding
 import io.github.viren070.aiostreams.tv.databinding.ViewServersBinding
 import io.github.viren070.aiostreams.tv.databinding.ViewSignInBinding
-import io.github.viren070.aiostreams.tv.databinding.ViewSignedInBinding
 import io.github.viren070.aiostreams.tv.databinding.ViewUnreachableBinding
 
 private fun View.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -361,38 +360,6 @@ class UnreachableView(
         if (!focusedOnce) {
             focusedOnce = true
             binding.btnRetry.requestFocus()
-        }
-    }
-}
-
-class SignedInView(
-    inflater: LayoutInflater,
-    parent: ViewGroup,
-    private val session: SessionManager,
-) {
-    val binding = ViewSignedInBinding.inflate(inflater, parent, false)
-    private var focusedOnce = false
-
-    init {
-        binding.btnSwitchProfile.setOnClickListener { session.openProfilePicker() }
-        binding.btnReadyServers.setOnClickListener { session.showServers() }
-        binding.btnSignOut.setOnClickListener { session.signOut() }
-    }
-
-    fun bind(phase: SessionPhase.Ready) {
-        binding.readyTitle.text = "Signed in as ${phase.user.name}"
-        val ver = phase.info.version?.let { " · $it" }.orEmpty()
-        binding.readyDetails.text = buildString {
-            append(phase.server.name).append(ver).append('\n')
-            append(phase.server.base.removePrefix("https://").removePrefix("http://")).append('\n')
-            append("Synced settings loaded: ${phase.syncedPrefs.size}  ·  Hero mode (device-only): ${session.store.heroMode()}")
-        }
-        val canSwitch = phase.info.hasFeature("users")
-        binding.btnSwitchProfile.visibility = if (canSwitch) View.VISIBLE else View.GONE
-        if (!focusedOnce) {
-            focusedOnce = true
-            if (canSwitch) binding.btnSwitchProfile.requestFocus()
-            else binding.btnReadyServers.requestFocus()
         }
     }
 }

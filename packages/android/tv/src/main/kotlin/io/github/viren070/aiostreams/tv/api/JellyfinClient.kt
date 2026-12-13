@@ -98,6 +98,7 @@ class JellyfinClient(
     val deviceName: String,
     val clientVersion: String,
     val token: String? = null,
+    private val onUnauthorized: (() -> Unit)? = null,
 ) {
     val authorization: String = run {
         val encodedDevice = URLEncoder.encode(deviceName, "UTF-8").replace("+", "%20")
@@ -112,10 +113,12 @@ class JellyfinClient(
         }
     }
 
+    val trimmedBase: String = base.trimEnd('/')
+
     private val asciiDeviceHeader: String = asciiHeader(deviceName)
 
     fun withToken(newToken: String?): JellyfinClient =
-        JellyfinClient(http, base, deviceId, deviceName, clientVersion, newToken)
+        JellyfinClient(http, base, deviceId, deviceName, clientVersion, newToken, onUnauthorized)
 
     fun url(path: String, query: Map<String, String?> = emptyMap()): String {
         val builder = (base.trimEnd('/') + path).toHttpUrlOrNull()?.newBuilder()
@@ -197,6 +200,123 @@ class JellyfinClient(
         }
     }
 
+    suspend fun userViews(userId: String): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/UserViews",
+            query = mapOf("userId" to userId),
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
+    suspend fun resumeItems(userId: String, limit: Int = 24): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/UserItems/Resume",
+            query = mapOf(
+                "userId" to userId,
+                "Limit" to limit.toString(),
+                "MediaTypes" to "Video",
+            ),
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
+    suspend fun nextUpItems(userId: String, limit: Int = 24): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/Shows/NextUp",
+            query = mapOf(
+                "userId" to userId,
+                "Limit" to limit.toString(),
+                "EnableResumable" to "false",
+            ),
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
+    suspend fun upcomingItems(userId: String, limit: Int = 24): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/Shows/Upcoming",
+            query = mapOf(
+                "userId" to userId,
+                "Limit" to limit.toString(),
+            ),
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
+    suspend fun catalogItems(
+        userId: String,
+        parentId: String,
+        includeItemTypes: String?,
+        startIndex: Int = 0,
+        limit: Int = 20,
+        sortBy: String? = null,
+        descending: Boolean = false,
+    ): BaseItemQueryResult =
+        request(
+            method = "GET",
+            path = "/Items",
+            query = buildMap {
+                put("userId", userId)
+                put("ParentId", parentId)
+                put("StartIndex", startIndex.toString())
+                put("Limit", limit.toString())
+                if (!includeItemTypes.isNullOrBlank()) put("IncludeItemTypes", includeItemTypes)
+                put("Recursive", "true")
+                put("EnableTotalRecordCount", "true")
+                if (!sortBy.isNullOrBlank()) {
+                    put("SortBy", sortBy)
+                    put("SortOrder", if (descending) "Descending" else "Ascending")
+                }
+            },
+            deserializer = BaseItemQueryResult.serializer(),
+        )
+
+    /** Uses /Items?Ids=... (NOT /Items/{id}) so AIOStreams skips running stream addons on browse/details. */
+    suspend fun itemDetails(userId: String, itemId: String): BaseItemDto? =
+        request(
+            method = "GET",
+            path = "/Items",
+            query = mapOf(
+                "userId" to userId,
+                "Ids" to itemId,
+                "Fields" to "AirTime,Chapters,ExternalUrls,Genres,Overview,People,PrimaryImageAspectRatio,ProductionLocations,ProviderIds,RemoteTrailers,Studios,Taglines",
+            ),
+            deserializer = BaseItemQueryResult.serializer(),
+        ).items.firstOrNull()
+
+    suspend fun setPlayed(userId: String, itemId: String, played: Boolean) {
+        requestRaw(
+            method = if (played) "POST" else "DELETE",
+            path = "/UserPlayedItems/${encodePathSegment(itemId)}",
+            query = mapOf("userId" to userId),
+        )
+    }
+
+    suspend fun setFavorite(userId: String, itemId: String, favorite: Boolean) {
+        requestRaw(
+            method = if (favorite) "POST" else "DELETE",
+            path = "/UserFavoriteItems/${encodePathSegment(itemId)}",
+            query = mapOf("userId" to userId),
+        )
+    }
+
+    suspend fun clearResume(userId: String, itemId: String) {
+        requestRaw(
+            method = "POST",
+            path = "/UserItems/${encodePathSegment(itemId)}/UserData",
+            query = mapOf("userId" to userId),
+            jsonBody = json.encodeToString(ClearResumeBody.serializer(), ClearResumeBody(0L)),
+        )
+    }
+
+    suspend fun setDropped(userId: String, seriesId: String, dropped: Boolean) {
+        requestRaw(
+            method = "POST",
+            path = "/UserItems/${encodePathSegment(seriesId)}/Rating",
+            query = mapOf("userId" to userId, "Likes" to (!dropped).toString()),
+        )
+    }
+
     private suspend fun <Res> request(
         method: String,
         path: String,
@@ -204,11 +324,15 @@ class JellyfinClient(
         jsonBody: String? = null,
         deserializer: DeserializationStrategy<Res>,
     ): Res {
-        val text = requestRaw(method, path, query, jsonBody)
-        return try {
-            json.decodeFromString(deserializer, text)
-        } catch (e: Exception) {
-            throw ApiException(500, "Invalid server response: ${e.message}")
+        val response = executeCall(method, path, query, jsonBody)
+        // Read response body AND decode JSON on Dispatchers.IO so large catalogs never stall the UI thread.
+        return withContext(Dispatchers.IO) {
+            val text = readCheckedBody(response)
+            try {
+                json.decodeFromString(deserializer, text)
+            } catch (e: Exception) {
+                throw ApiException(500, "Invalid server response: ${e.message}")
+            }
         }
     }
 
@@ -218,6 +342,16 @@ class JellyfinClient(
         query: Map<String, String?> = emptyMap(),
         jsonBody: String? = null,
     ): String {
+        val response = executeCall(method, path, query, jsonBody)
+        return withContext(Dispatchers.IO) { readCheckedBody(response) }
+    }
+
+    private suspend fun executeCall(
+        method: String,
+        path: String,
+        query: Map<String, String?>,
+        jsonBody: String?,
+    ): Response {
         val requestBuilder = Request.Builder()
             .url(url(path, query))
             .header("Authorization", authorization)
@@ -233,26 +367,31 @@ class JellyfinClient(
             else -> null
         }
         requestBuilder.method(method, reqBody)
-
-        val response = http.newCall(requestBuilder.build()).awaitResponse()
-        return withContext(Dispatchers.IO) {
-            response.use { res ->
-                val payload = try {
-                    res.body.string()
-                } catch (e: IOException) {
-                    throw ConnectionException(e)
-                }
-                if (res.code in GATEWAY_DOWN) {
-                    throw ConnectionException()
-                }
-                if (!res.isSuccessful) {
-                    val msg = extractErrorMessage(payload) ?: "Request failed (${res.code})"
-                    throw ApiException(res.code, msg)
-                }
-                payload
-            }
-        }
+        return http.newCall(requestBuilder.build()).awaitResponse()
     }
+
+    private fun readCheckedBody(response: Response): String =
+        response.use { res ->
+            val payload = try {
+                res.body.string()
+            } catch (e: IOException) {
+                throw ConnectionException(e)
+            }
+            if (res.code in GATEWAY_DOWN) {
+                throw ConnectionException()
+            }
+            if (!res.isSuccessful) {
+                if (res.code == 401 && !token.isNullOrEmpty()) {
+                    onUnauthorized?.invoke()
+                }
+                val msg = extractErrorMessage(payload) ?: "Request failed (${res.code})"
+                throw ApiException(res.code, msg)
+            }
+            payload
+        }
+
+    private fun encodePathSegment(segment: String): String =
+        URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
     companion object {
         const val CLIENT_NAME = "AIOStreams Android TV"

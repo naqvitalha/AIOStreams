@@ -1,0 +1,460 @@
+package io.github.viren070.aiostreams.tv.ui.home
+
+import android.app.AlertDialog
+import android.content.Context
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Toast
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import coil3.dispose
+import coil3.load
+import coil3.request.crossfade
+import coil3.size.Scale
+import io.github.viren070.aiostreams.tv.R
+import io.github.viren070.aiostreams.tv.api.ArtworkUrls
+import io.github.viren070.aiostreams.tv.api.BaseItemDto
+import io.github.viren070.aiostreams.tv.api.UserItemDataDto
+import io.github.viren070.aiostreams.tv.api.suspendRunCatching
+import io.github.viren070.aiostreams.tv.data.HomeRepository
+import io.github.viren070.aiostreams.tv.data.HomeRow
+import io.github.viren070.aiostreams.tv.data.HomeRowShape
+import io.github.viren070.aiostreams.tv.databinding.ViewHomeBinding
+import io.github.viren070.aiostreams.tv.ui.FocusMemory
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+class HomeScreenView(
+    inflater: LayoutInflater,
+    parent: ViewGroup,
+    private val repo: HomeRepository,
+    parentScope: CoroutineScope,
+    private val isRailFocused: () -> Boolean,
+    private val onOpenItem: (BaseItemDto) -> Unit,
+) {
+    val binding = ViewHomeBinding.inflate(inflater, parent, false)
+    private val context: Context = parent.context
+    private val screenScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.Main.immediate)
+    private val focusMemory = FocusMemory()
+    private val rows = ArrayList<HomeRow>()
+    private val loadingRowIds = HashSet<String>()
+
+    private var heroImageJob: Job? = null
+    private var heroDetailJob: Job? = null
+    private var activeDialog: AlertDialog? = null
+    private var lastHeroId: String? = null
+    private var lastBackdropUrl: String? = null
+    private var lastLogoUrl: String? = null
+    private var focusedInitial = false
+
+    private val adapter = HomeRowsAdapter(
+        client = repo.client,
+        focusMemory = focusMemory,
+        onRowBound = ::onVisibleRowBound,
+        onLoadMore = ::loadMoreForRow,
+        onItemFocused = { _, item -> onCardFocused(item) },
+        onItemClicked = { item -> onOpenItem(item) },
+        onItemMenu = ::showItemMenu,
+    )
+
+    init {
+        binding.rowsList.apply {
+            layoutManager = LinearLayoutManager(context, RecyclerView.VERTICAL, false)
+            this.adapter = this@HomeScreenView.adapter
+            itemAnimator = null
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setHasFixedSize(true)
+        }
+        loadHome()
+    }
+
+    /** Moves focus cleanly onto the first visible card in Home rows (used when leaving the TV rail). */
+    fun focusCurrentContent(): Boolean {
+        val lm = binding.rowsList.layoutManager as? LinearLayoutManager ?: return false
+        val firstVisible = lm.findFirstCompletelyVisibleItemPosition()
+            .takeIf { it != RecyclerView.NO_POSITION }
+            ?: lm.findFirstVisibleItemPosition()
+        if (firstVisible != RecyclerView.NO_POSITION) {
+            val rowHolder = binding.rowsList.findViewHolderForAdapterPosition(firstVisible)
+            val rowCards = rowHolder?.itemView?.findViewById<RecyclerView>(R.id.row_cards)
+            val cardLm = rowCards?.layoutManager as? LinearLayoutManager
+            val firstCard = cardLm?.findFirstVisibleItemPosition()
+                ?.takeIf { it != RecyclerView.NO_POSITION } ?: 0
+            if (rowCards?.findViewHolderForAdapterPosition(firstCard)?.itemView?.requestFocus() == true) {
+                return true
+            }
+        }
+        return binding.rowsList.requestFocus()
+    }
+
+    fun destroy() {
+        activeDialog?.dismiss()
+        activeDialog = null
+        screenScope.cancel()
+        binding.rowsList.adapter = null
+        adapter.clearPool()
+        binding.heroBackdrop.dispose()
+        binding.heroBackdrop.setImageDrawable(null)
+        binding.heroLogo.dispose()
+        binding.heroLogo.setImageDrawable(null)
+    }
+
+    private fun loadHome() {
+        binding.homeLoading.visibility = View.VISIBLE
+        binding.homeEmpty.visibility = View.GONE
+        screenScope.launch {
+            val loaded = repo.loadInitialRows()
+            rows.clear()
+            rows.addAll(loaded)
+            binding.homeLoading.visibility = View.GONE
+            if (rows.isEmpty()) {
+                binding.homeEmpty.visibility = View.VISIBLE
+                return@launch
+            }
+            publishRows()
+            prefetchNextCatalogs(3)
+            rows.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.let { first ->
+                renderHeroText(first)
+                renderHeroMedia(first)
+            }
+        }
+    }
+
+    private fun onVisibleRowBound(visibleIndex: Int, row: HomeRow) {
+        if (row.parentId != null && !row.loadedOnce) {
+            ensureRowLoaded(row)
+        }
+        // Whenever the user approaches the bottom of loaded rows, prefetch the next 2 unloaded catalogs.
+        if (visibleIndex >= adapter.itemCount - 2) {
+            prefetchNextCatalogs(2)
+        }
+    }
+
+    private fun prefetchNextCatalogs(count: Int) {
+        var started = 0
+        for (row in rows) {
+            if (row.parentId != null && !row.loadedOnce && row.id !in loadingRowIds) {
+                ensureRowLoaded(row)
+                started++
+                if (started >= count) break
+            }
+        }
+    }
+
+    private fun ensureRowLoaded(row: HomeRow) {
+        if (row.parentId == null || row.loadedOnce || row.id in loadingRowIds) return
+        loadingRowIds.add(row.id)
+        screenScope.launch {
+            try {
+                val (items, total) = repo.loadCatalogPage(row, startIndex = 0, limit = 20)
+                val idx = rows.indexOfFirst { it.id == row.id }
+                if (idx >= 0) {
+                    if (items.isEmpty()) {
+                        rows.removeAt(idx)
+                        prefetchNextCatalogs(1)
+                    } else {
+                        rows[idx] = rows[idx].copy(
+                            items = items,
+                            totalCount = total,
+                            loading = false,
+                            loadedOnce = true,
+                        )
+                    }
+                    publishRows()
+                    if (lastHeroId == null) {
+                        rows.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.let { first ->
+                            lastHeroId = first.id
+                            renderHeroText(first)
+                            renderHeroMedia(first)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                val idx = rows.indexOfFirst { it.id == row.id }
+                if (idx >= 0) {
+                    rows.removeAt(idx)
+                    publishRows()
+                }
+            } finally {
+                loadingRowIds.remove(row.id)
+            }
+        }
+    }
+
+    private fun loadMoreForRow(row: HomeRow) {
+        if (!row.canLoadMore || row.id in loadingRowIds) return
+        loadingRowIds.add(row.id)
+        val start = row.items.size
+        val idx = rows.indexOfFirst { it.id == row.id }
+        if (idx >= 0) rows[idx] = rows[idx].copy(loadingMore = true)
+        screenScope.launch {
+            try {
+                val (more, total) = repo.loadCatalogPage(row, startIndex = start, limit = 20)
+                val curIdx = rows.indexOfFirst { it.id == row.id }
+                if (curIdx >= 0) {
+                    val existingIds = rows[curIdx].items.mapTo(HashSet()) { it.id }
+                    val added = more.filter { it.id !in existingIds }
+                    val merged = if (added.isEmpty()) rows[curIdx].items else rows[curIdx].items + added
+                    // Guard against servers repeating seen IDs while reporting a larger TotalRecordCount.
+                    val effectiveTotal = if (added.isEmpty()) merged.size else total
+                    rows[curIdx] = rows[curIdx].copy(
+                        items = merged,
+                        totalCount = effectiveTotal,
+                        loadingMore = false,
+                    )
+                    publishRows()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                val curIdx = rows.indexOfFirst { it.id == row.id }
+                if (curIdx >= 0) rows[curIdx] = rows[curIdx].copy(loadingMore = false)
+            } finally {
+                loadingRowIds.remove(row.id)
+            }
+        }
+    }
+
+    private fun publishRows() {
+        val visible = rows.filter { it.items.isNotEmpty() }
+        val anyPending = rows.any { !it.loadedOnce }
+        binding.homeEmpty.visibility = if (visible.isEmpty() && !anyPending) View.VISIBLE else View.GONE
+        adapter.submitList(visible) {
+            if (!focusedInitial && visible.isNotEmpty() && !isRailFocused() && activeDialog == null) {
+                binding.rowsList.post {
+                    if (focusedInitial || isRailFocused() || activeDialog != null) return@post
+                    val firstRow = binding.rowsList.findViewHolderForAdapterPosition(0) ?: return@post
+                    val firstCards = firstRow.itemView.findViewById<RecyclerView>(R.id.row_cards) ?: return@post
+                    firstCards.post {
+                        if (focusedInitial || isRailFocused() || activeDialog != null) return@post
+                        if (firstCards.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() == true) {
+                            focusedInitial = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onCardFocused(item: BaseItemDto) {
+        if (lastHeroId == item.id) return
+        lastHeroId = item.id
+        // Update text immediately (zero layout pass); debounce backdrop/logo + full detail fetch during fast D-pad flying.
+        renderHeroText(item)
+
+        heroImageJob?.cancel()
+        heroImageJob = screenScope.launch {
+            delay(120L)
+            if (lastHeroId == item.id) renderHeroMedia(item)
+        }
+
+        heroDetailJob?.cancel()
+        heroDetailJob = screenScope.launch {
+            delay(220L)
+            val full = repo.getItemDetails(item.id) ?: return@launch
+            if (lastHeroId == item.id) {
+                renderHeroText(full)
+                renderHeroMedia(full)
+            }
+        }
+    }
+
+    private fun renderHeroText(item: BaseItemDto) {
+        binding.heroTitle.text = item.displayTitle
+        val metaParts = buildList {
+            if (item.type == "Episode") {
+                item.episodeSubtitle?.let(::add)
+            } else {
+                item.productionYear?.let { add(it.toString()) }
+            }
+            item.communityRating?.takeIf { it > 0f }?.let { r ->
+                val tenths = (r * 10f).roundToInt()
+                add("★ ${tenths / 10}.${tenths % 10}")
+            }
+            item.runtimeLabel?.let(::add)
+            if (item.genres.isNotEmpty()) add(item.genres.take(3).joinToString(", "))
+        }
+        binding.heroMeta.text = metaParts.joinToString("  ·  ")
+        binding.heroOverview.text = item.overview.orEmpty()
+    }
+
+    private fun renderHeroMedia(item: BaseItemDto) {
+        val logoUrl = ArtworkUrls.logo(repo.client, item)
+        if (logoUrl != lastLogoUrl) {
+            lastLogoUrl = logoUrl
+            if (logoUrl != null) {
+                binding.heroTitle.visibility = View.INVISIBLE
+                binding.heroLogo.visibility = View.VISIBLE
+                binding.heroLogo.load(logoUrl) {
+                    size(ArtworkUrls.LOGO_MAX_WIDTH, 110)
+                    scale(Scale.FIT)
+                    crossfade(120)
+                    listener(
+                        onError = { _, _ ->
+                            if (lastLogoUrl == logoUrl) {
+                                binding.heroLogo.visibility = View.INVISIBLE
+                                binding.heroTitle.visibility = View.VISIBLE
+                            }
+                        },
+                    )
+                }
+            } else {
+                binding.heroLogo.dispose()
+                binding.heroLogo.setImageDrawable(null)
+                binding.heroLogo.visibility = View.INVISIBLE
+                binding.heroTitle.visibility = View.VISIBLE
+            }
+        }
+
+        val backdropUrl = ArtworkUrls.backdrop(repo.client, item)
+        if (backdropUrl != lastBackdropUrl) {
+            lastBackdropUrl = backdropUrl
+            if (backdropUrl != null) {
+                binding.heroBackdrop.load(backdropUrl) {
+                    size(ArtworkUrls.BACKDROP_MAX_WIDTH, 450)
+                    scale(Scale.FILL)
+                    crossfade(160)
+                }
+            } else {
+                binding.heroBackdrop.dispose()
+                binding.heroBackdrop.setImageDrawable(null)
+            }
+        }
+    }
+
+    private fun showItemMenu(rowId: String, item: BaseItemDto) {
+        val played = item.userData?.played == true
+        val fav = item.userData?.isFavorite == true
+        val hasResume = (item.userData?.playbackPositionTicks ?: 0L) > 0L
+        val canMarkWatched = item.type != "BoxSet"
+        val canToggleFav = fav || item.type == "Movie" || item.type == "Series" || item.type == "TvChannel"
+        val isNextUpItem = item.id in repo.nextUpIds && (rowId == "resume" || rowId == "next-up")
+        val dropSeriesId = item.seriesId?.takeIf { isNextUpItem && repo.info.hasFeature("dropped") }
+
+        val actions = ArrayList<Pair<String, () -> Unit>>()
+        actions += "Open Details" to { onOpenItem(item) }
+        if (canMarkWatched) {
+            actions += (if (played) "Mark Unwatched" else "Mark Watched") to {
+                mutateWatchState(
+                    item = item,
+                    successMsg = if (played) "Marked unwatched" else "Marked watched",
+                    localPatch = { ud ->
+                        ud.copy(
+                            played = !played,
+                            playbackPositionTicks = if (!played) 0L else ud.playbackPositionTicks,
+                            playedPercentage = if (!played) null else ud.playedPercentage,
+                        )
+                    },
+                ) { repo.client.setPlayed(repo.userId, item.id, !played) }
+            }
+        }
+        if (canToggleFav) {
+            actions += (if (fav) "Remove Favourite" else "Add Favourite") to {
+                mutateWatchState(
+                    item = item,
+                    successMsg = if (fav) "Removed favourite" else "Added favourite",
+                    localPatch = { ud -> ud.copy(isFavorite = !fav) },
+                ) { repo.client.setFavorite(repo.userId, item.id, !fav) }
+            }
+        }
+        if (hasResume) {
+            actions += "Remove from Continue Watching" to {
+                mutateWatchState(
+                    item = item,
+                    successMsg = "Removed from Continue Watching",
+                    localPatch = { ud -> ud.copy(playbackPositionTicks = 0L, playedPercentage = null) },
+                ) { repo.client.clearResume(repo.userId, item.id) }
+            }
+        }
+        if (dropSeriesId != null) {
+            actions += "Drop Show" to {
+                mutateWatchState(
+                    item = item,
+                    successMsg = "Dropped show",
+                    localPatch = null,
+                ) { repo.client.setDropped(repo.userId, dropSeriesId, true) }
+            }
+        }
+
+        val labels = actions.map { it.first }.toTypedArray()
+        activeDialog?.dismiss()
+        activeDialog = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(item.displayTitle)
+            .setItems(labels) { _, which -> actions[which].second() }
+            .setOnDismissListener { activeDialog = null }
+            .show()
+    }
+
+    private fun mutateWatchState(
+        item: BaseItemDto,
+        successMsg: String,
+        localPatch: ((UserItemDataDto) -> UserItemDataDto)?,
+        call: suspend () -> Unit,
+    ) {
+        screenScope.launch {
+            val ok = suspendRunCatching { call() }.isSuccess
+            if (!ok) {
+                Toast.makeText(context, "Action failed", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            repo.invalidateDetails(item.id)
+            Toast.makeText(context, successMsg, Toast.LENGTH_SHORT).show()
+
+            // Patch matching items across all loaded catalog rows so badges and context menus stay fresh.
+            if (localPatch != null) {
+                for (i in rows.indices) {
+                    val row = rows[i]
+                    if (row.items.any { it.id == item.id }) {
+                        val updatedItems = row.items.map { entry ->
+                            if (entry.id == item.id) {
+                                entry.copy(userData = localPatch(entry.userData ?: UserItemDataDto()))
+                            } else {
+                                entry
+                            }
+                        }
+                        rows[i] = row.copy(items = updatedItems)
+                    }
+                }
+            }
+
+            // Refresh Continue Watching / Next Up from server; keep existing rows intact on transient error.
+            val refreshed = repo.refreshContinueRows()
+            if (refreshed != null) {
+                val (continueItems, nextUpItems) = refreshed
+                replaceOrInsertDynamicRow("resume", "Continue Watching", continueItems, index = 0)
+                if (!repo.mergeNextUp) {
+                    val nextIdx = if (rows.firstOrNull()?.id == "resume") 1 else 0
+                    replaceOrInsertDynamicRow("next-up", "Next Up", nextUpItems, index = nextIdx)
+                }
+            }
+            publishRows()
+        }
+    }
+
+    private fun replaceOrInsertDynamicRow(id: String, title: String, items: List<BaseItemDto>, index: Int) {
+        val existing = rows.indexOfFirst { it.id == id }
+        if (items.isEmpty()) {
+            if (existing >= 0) rows.removeAt(existing)
+        } else {
+            val row = HomeRow(
+                id = id,
+                title = title,
+                shape = HomeRowShape.WIDE,
+                items = items,
+                totalCount = items.size,
+                loadedOnce = true,
+            )
+            if (existing >= 0) rows[existing] = row else rows.add(index.coerceAtMost(rows.size), row)
+        }
+    }
+}

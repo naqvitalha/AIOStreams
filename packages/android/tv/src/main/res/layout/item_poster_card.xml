@@ -25,11 +25,34 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#AA0B0D12"
+        android:background="#B00B0D12"
         android:ellipsize="end"
         android:maxLines="2"
         android:padding="6dp"
         android:textColor="@color/tv_text_primary"
         android:textSize="11sp"
-        android:textStyle="bold" />
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/card_watched"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="6dp"
+        android:background="#CC0B0D12"
+        android:gravity="center"
+        android:text="✓"
+        android:textColor="@color/tv_accent"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/card_progress_fill"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_gravity="bottom"
+        android:background="@color/tv_accent"
+        android:visibility="gone" />
 </FrameLayout>
