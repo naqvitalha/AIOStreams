@@ -93,6 +93,10 @@ class PlayerOverlayView(
         binding.playerProgress.setOnFocusChangeListener { _, hasFocus ->
             updateSeekThumbScale(hasFocus || scrubbing)
         }
+        binding.playerProgress.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val pos = if (scrubbing) scrubTargetMs else lastState.positionMs
+            updateSeekThumbPosition(pos, lastState.durationMs)
+        }
         binding.playerBtnPlayPause.setOnClickListener {
             controller.togglePause()
             showControls(requestFocus = false)
@@ -210,6 +214,13 @@ class PlayerOverlayView(
                         return true
                     }
                 }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (scrubbing && isDown) {
+                        cancelScrub()
+                        binding.playerBtnPlayPause.requestFocus()
+                        return true
+                    }
+                }
             }
         }
 
@@ -226,20 +237,20 @@ class PlayerOverlayView(
                         binding.playerBtnSkip.performClick()
                     } else {
                         controller.togglePause()
-                        showControls(requestFocus = true)
+                        showControls(requestFocus = true, focusSeekBar = false)
                     }
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    stepScrub(direction = -1)
+                    if (event.repeatCount >= 1) stepScrub(direction = -1) else quickSkip(direction = -1)
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    stepScrub(direction = +1)
+                    if (event.repeatCount >= 1) stepScrub(direction = +1) else quickSkip(direction = +1)
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> {
-                    showControls(requestFocus = true)
+                    showControls(requestFocus = true, focusSeekBar = true)
                     true
                 }
                 else -> false
@@ -417,7 +428,12 @@ class PlayerOverlayView(
         }
     }
 
-    // region Single-thumbnail scrubbing
+    // region Single-thumbnail scrubbing & quick skip
+
+    /** Short Left/Right tap while watching: instant ±10s skip without opening the seek bar. */
+    private fun quickSkip(direction: Int) {
+        controller.seekBy(direction * BASE_SEEK_STEP_MS)
+    }
 
     private fun stepScrub(direction: Int) {
         val dur = lastState.durationMs
@@ -453,6 +469,7 @@ class PlayerOverlayView(
             binding.playerBottomBar.isVisible = true
             binding.playerBtnSkip.isVisible = false
             binding.playerSeekPreviewCard.isVisible = true
+            binding.playerProgress.requestFocus()
         }
 
         val step = PlayerLogic.acceleratedSeekStepMs(scrubTapCount, BASE_SEEK_STEP_MS)
@@ -462,12 +479,8 @@ class PlayerOverlayView(
 
         thumbDebounceJob?.cancel()
         seekPreview.request(scrubTargetMs)
-
+        // Manual commit only: user presses OK/Enter/Play to jump, or Back to cancel.
         scrubCommitJob?.cancel()
-        scrubCommitJob = overlayScope.launch {
-            delay(SCRUB_AUTO_COMMIT_MS)
-            commitScrub()
-        }
     }
 
     private fun updatePreviewCardPosition(targetMs: Long, durationMs: Long) {
@@ -828,14 +841,18 @@ class PlayerOverlayView(
         }
     }
 
-    private fun showControls(requestFocus: Boolean) {
+    private fun showControls(requestFocus: Boolean, focusSeekBar: Boolean = false) {
         controlsVisible = true
         binding.playerOverlayRoot.isFocusable = false
         binding.playerTopBar.isVisible = true
         binding.playerBottomBar.isVisible = lastState.error == null
         updateClockAndProgress(lastState.positionMs, lastState.durationMs, lastState.speed)
         if (requestFocus && lastState.error == null) {
-            binding.playerBtnPlayPause.requestFocus()
+            if (focusSeekBar) {
+                binding.playerProgress.requestFocus()
+            } else {
+                binding.playerBtnPlayPause.requestFocus()
+            }
         }
         scheduleAutoHide()
     }
