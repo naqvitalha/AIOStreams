@@ -3,6 +3,7 @@ package io.github.viren070.aiostreams.tv.ui.home
 import android.app.Activity
 import android.content.ContextWrapper
 import android.os.Process
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -577,8 +578,12 @@ class TvShellView(
     }
 
     private fun updateRailLabels(expanded: Boolean) {
+        val padH = if (expanded) (12 * context.resources.displayMetrics.density).toInt() else 0
+        val gravity = if (expanded) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
         for ((view, labels) in navEntries) {
             view.text = if (expanded) labels.second else labels.first
+            view.gravity = gravity
+            view.setPadding(padH, 0, padH, 0)
         }
     }
 

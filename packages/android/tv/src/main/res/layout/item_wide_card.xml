@@ -62,5 +62,5 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/tv_text_secondary"
-        android:textSize="11sp" />
+        android:textSize="12sp" />
 </LinearLayout>

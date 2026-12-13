@@ -30,7 +30,7 @@
         android:maxLines="2"
         android:padding="6dp"
         android:textColor="@color/tv_text_primary"
-        android:textSize="11sp"
+        android:textSize="12sp"
         android:textStyle="bold"
         android:visibility="gone" />
 
@@ -40,7 +40,7 @@
         android:layout_height="22dp"
         android:layout_gravity="top|end"
         android:layout_margin="6dp"
-        android:background="#CC0B0D12"
+        android:background="@drawable/bg_badge_circle"
         android:gravity="center"
         android:text="✓"
         android:textColor="@color/tv_accent"

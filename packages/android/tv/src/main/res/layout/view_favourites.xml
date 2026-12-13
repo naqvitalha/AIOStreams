@@ -36,7 +36,7 @@
             android:layout_width="wrap_content"
             android:layout_height="36dp"
             android:layout_marginEnd="8dp"
-            android:background="@drawable/bg_rail_item"
+            android:background="@drawable/bg_tv_pill"
             android:minWidth="0dp"
             android:paddingHorizontal="14dp"
             android:text="All"
@@ -49,7 +49,7 @@
             android:layout_width="wrap_content"
             android:layout_height="36dp"
             android:layout_marginEnd="8dp"
-            android:background="@drawable/bg_rail_item"
+            android:background="@drawable/bg_tv_pill"
             android:minWidth="0dp"
             android:paddingHorizontal="14dp"
             android:text="Movies"
@@ -62,7 +62,7 @@
             android:layout_width="wrap_content"
             android:layout_height="36dp"
             android:layout_marginEnd="14dp"
-            android:background="@drawable/bg_rail_item"
+            android:background="@drawable/bg_tv_pill"
             android:minWidth="0dp"
             android:paddingHorizontal="14dp"
             android:text="Shows"
@@ -88,13 +88,16 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="14dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:clipChildren="false">
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/fav_grid"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:clipChildren="false"
             android:clipToPadding="false"
+            android:paddingHorizontal="6dp"
             android:paddingTop="6dp"
             android:paddingBottom="24dp" />
 

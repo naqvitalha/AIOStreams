@@ -33,7 +33,7 @@
             android:layout_height="22dp"
             android:layout_gravity="top|end"
             android:layout_margin="6dp"
-            android:background="#CC0B0D12"
+            android:background="@drawable/bg_badge_circle"
             android:gravity="center"
             android:text="✓"
             android:textColor="@color/tv_accent"
@@ -68,7 +68,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/tv_text_secondary"
-        android:textSize="11sp" />
+        android:textSize="12sp" />
 
     <TextView
         android:id="@+id/episode_overview"
@@ -78,5 +78,5 @@
         android:ellipsize="end"
         android:maxLines="2"
         android:textColor="@color/tv_text_secondary"
-        android:textSize="11sp" />
+        android:textSize="12sp" />
 </LinearLayout>

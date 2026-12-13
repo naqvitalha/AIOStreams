@@ -11,7 +11,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:background="#B306060A"
+        android:background="@drawable/scrim_player_top"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="36dp"
@@ -100,7 +100,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:background="#B306060A"
+            android:background="@drawable/scrim_player_top"
             android:paddingHorizontal="14dp"
             android:paddingVertical="6dp"
             android:textColor="@color/tv_text_primary"
@@ -114,7 +114,7 @@
         android:layout_width="560dp"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:background="@drawable/bg_poster_surface"
+        android:background="@drawable/bg_tv_panel"
         android:gravity="center"
         android:orientation="vertical"
         android:padding="26dp"
@@ -204,7 +204,7 @@
         android:layout_gravity="bottom|end"
         android:layout_marginEnd="36dp"
         android:layout_marginBottom="126dp"
-        android:background="@drawable/bg_poster_surface"
+        android:background="@drawable/bg_tv_panel"
         android:orientation="vertical"
         android:padding="16dp"
         android:visibility="gone">
@@ -269,7 +269,7 @@
         android:layout_gravity="bottom|start"
         android:layout_marginStart="36dp"
         android:layout_marginBottom="116dp"
-        android:background="@drawable/bg_poster_surface"
+        android:background="@drawable/bg_tv_panel"
         android:orientation="vertical"
         android:padding="4dp"
         android:visibility="gone">
@@ -307,7 +307,7 @@
                 android:gravity="end"
                 android:maxLines="1"
                 android:textColor="@color/tv_text_secondary"
-                android:textSize="11sp" />
+                android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -317,20 +317,23 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#CC06060A"
+        android:background="@drawable/scrim_player_bottom"
         android:orientation="vertical"
         android:paddingHorizontal="36dp"
-        android:paddingTop="14dp"
+        android:paddingTop="18dp"
         android:paddingBottom="22dp">
 
         <ProgressBar
             android:id="@+id/player_progress"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="8dp"
+            android:layout_height="16dp"
+            android:background="@drawable/bg_seek_focus"
             android:focusable="true"
             android:max="1000"
             android:nextFocusDown="@+id/player_btn_play_pause"
+            android:paddingHorizontal="4dp"
+            android:paddingVertical="4dp"
             android:progressBackgroundTint="#44FFFFFF"
             android:progressTint="@color/tv_accent" />
 

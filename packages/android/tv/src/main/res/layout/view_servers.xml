@@ -55,7 +55,7 @@
             android:paddingEnd="14dp"
             android:singleLine="true"
             android:textColor="@color/tv_text_primary"
-            android:textColorHint="#6E7891"
+            android:textColorHint="@color/tv_text_hint"
             android:textSize="15sp" />
 
         <Button
@@ -82,7 +82,7 @@
         android:ellipsize="end"
         android:gravity="center_vertical"
         android:maxLines="1"
-        android:textColor="#FFFF8A8A"
+        android:textColor="@color/tv_error"
         android:textSize="13sp" />
 
     <TextView

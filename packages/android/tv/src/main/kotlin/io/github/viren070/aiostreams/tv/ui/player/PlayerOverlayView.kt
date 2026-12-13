@@ -10,6 +10,7 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.core.view.isVisible
 import io.github.viren070.aiostreams.playback.Fit
+import io.github.viren070.aiostreams.tv.R
 import io.github.viren070.aiostreams.tv.api.BaseItemDto
 import io.github.viren070.aiostreams.tv.data.PlayerLogic
 import io.github.viren070.aiostreams.tv.databinding.ViewPlayerOverlayBinding
@@ -701,7 +702,7 @@ class PlayerOverlayView(
     private fun showListDialog(title: String, labels: Array<String>, onSelect: (Int) -> Unit) {
         autoHideJob?.cancel()
         activeDialog?.dismiss()
-        activeDialog = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
+        activeDialog = AlertDialog.Builder(context, R.style.Theme_AIOStreamsTv_Dialog)
             .setTitle(title)
             .setItems(labels) { _, which -> onSelect(which) }
             .setOnDismissListener {

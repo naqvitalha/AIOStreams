@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.GridLayoutManager
+import io.github.viren070.aiostreams.tv.R
 import io.github.viren070.aiostreams.tv.api.BaseItemDto
 import io.github.viren070.aiostreams.tv.api.BaseItemQueryResult
 import io.github.viren070.aiostreams.tv.api.JellyfinClient
@@ -380,7 +381,7 @@ class DiscoverScreenView(
 
     private fun showChoiceDialog(title: String, labels: Array<String>, onSelect: (Int) -> Unit) {
         activeDialog?.dismiss()
-        activeDialog = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
+        activeDialog = AlertDialog.Builder(context, R.style.Theme_AIOStreamsTv_Dialog)
             .setTitle(title)
             .setItems(labels) { _, which -> onSelect(which) }
             .setOnDismissListener { activeDialog = null }

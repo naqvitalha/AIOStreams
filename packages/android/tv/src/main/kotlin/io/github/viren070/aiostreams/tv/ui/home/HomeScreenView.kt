@@ -499,7 +499,7 @@ class HomeScreenView(
 
         val labels = actions.map { it.first }.toTypedArray()
         activeDialog?.dismiss()
-        activeDialog = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
+        activeDialog = AlertDialog.Builder(context, R.style.Theme_AIOStreamsTv_Dialog)
             .setTitle(item.displayTitle)
             .setItems(labels) { _, which -> actions[which].second() }
             .setOnDismissListener { activeDialog = null }

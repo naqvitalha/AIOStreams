@@ -1,6 +1,7 @@
 package io.github.viren070.aiostreams.tv.ui.settings
 
 import android.app.AlertDialog
+import android.graphics.Typeface
 import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
@@ -16,6 +17,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import io.github.viren070.aiostreams.tv.BuildConfig
+import io.github.viren070.aiostreams.tv.R
 import io.github.viren070.aiostreams.tv.TvApp
 import io.github.viren070.aiostreams.tv.api.suspendRunCatching
 import io.github.viren070.aiostreams.tv.data.PlayerLogic
@@ -261,15 +263,15 @@ class SettingsScreenView(
             inputType = InputType.TYPE_CLASS_TEXT
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_DONE
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFF99A3B5.toInt())
+            setTextColor(context.getColor(R.color.tv_text_primary))
+            setHintTextColor(context.getColor(R.color.tv_text_hint))
         }
         val container = FrameLayout(context).apply {
             setPadding(padH, padTop, padH, 0)
             addView(input)
         }
         activeDialog?.dismiss()
-        activeDialog = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
+        activeDialog = AlertDialog.Builder(context, R.style.Theme_AIOStreamsTv_Dialog)
             .setTitle("Approve Quick Connect")
             .setView(container)
             .setPositiveButton("Approve") { _, _ ->
@@ -331,7 +333,7 @@ class SettingsScreenView(
     private fun showChoices(title: String, labels: List<String>, currentIdx: Int, onPick: (Int) -> Unit) {
         val display = labels.mapIndexed { i, text -> (if (i == currentIdx) "✓  " else "    ") + text }.toTypedArray()
         activeDialog?.dismiss()
-        activeDialog = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
+        activeDialog = AlertDialog.Builder(context, R.style.Theme_AIOStreamsTv_Dialog)
             .setTitle(title)
             .setItems(display) { _, which -> onPick(which) }
             .setOnDismissListener { activeDialog = null }
@@ -394,11 +396,13 @@ class SettingsScreenView(
             return if (viewType == TYPE_HEADER) {
                 val density = ctx.resources.displayMetrics.density
                 val tv = TextView(ctx).apply {
-                    setTextColor(0xFFA6B0C3.toInt())
-                    textSize = 13f
+                    setTextColor(ctx.getColor(R.color.tv_text_secondary))
+                    textSize = 12f
+                    typeface = Typeface.DEFAULT_BOLD
+                    letterSpacing = 0.08f
                     setPadding(
                         (4 * density).toInt(),
-                        (16 * density).toInt(),
+                        (18 * density).toInt(),
                         (4 * density).toInt(),
                         (6 * density).toInt(),
                     )

@@ -12,7 +12,7 @@
         android:layout_height="match_parent"
         android:layout_gravity="center"
         android:layout_marginVertical="28dp"
-        android:background="@drawable/bg_poster_surface"
+        android:background="@drawable/bg_tv_panel"
         android:orientation="vertical"
         android:padding="22dp">
 

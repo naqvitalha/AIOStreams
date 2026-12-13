@@ -3,6 +3,19 @@
     <style name="Theme.AIOStreamsTv" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/tv_bg</item>
         <item name="android:colorBackground">@color/tv_bg</item>
+        <item name="android:colorAccent">@color/tv_accent</item>
+        <item name="android:colorControlActivated">@color/tv_accent</item>
+        <item name="android:colorControlHighlight">#2EFFFFFF</item>
+        <item name="android:textColorHighlight">#44E5A93C</item>
+        <item name="android:textColorPrimary">@color/tv_text_primary</item>
+        <item name="android:textColorSecondary">@color/tv_text_secondary</item>
+    </style>
+
+    <style name="Theme.AIOStreamsTv.Dialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_tv_panel</item>
+        <item name="android:colorBackground">@color/tv_surface</item>
+        <item name="android:colorAccent">@color/tv_accent</item>
+        <item name="android:colorControlActivated">@color/tv_accent</item>
         <item name="android:textColorPrimary">@color/tv_text_primary</item>
         <item name="android:textColorSecondary">@color/tv_text_secondary</item>
     </style>

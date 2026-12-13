@@ -53,7 +53,7 @@
             android:paddingEnd="12dp"
             android:singleLine="true"
             android:textColor="@color/tv_text_primary"
-            android:textColorHint="#6E7891"
+            android:textColorHint="@color/tv_text_hint"
             android:visibility="gone" />
 
         <EditText
@@ -69,7 +69,7 @@
             android:paddingEnd="12dp"
             android:singleLine="true"
             android:textColor="@color/tv_text_primary"
-            android:textColorHint="#6E7891"
+            android:textColorHint="@color/tv_text_hint"
             android:visibility="gone" />
 
         <Button
@@ -89,7 +89,7 @@
         android:layout_width="wrap_content"
         android:layout_height="22dp"
         android:layout_marginTop="10dp"
-        android:textColor="#FFFF8A8A"
+        android:textColor="@color/tv_error"
         android:textSize="13sp" />
 
     <Button
