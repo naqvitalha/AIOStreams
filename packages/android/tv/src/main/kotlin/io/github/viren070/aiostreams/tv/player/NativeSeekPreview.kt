@@ -5,18 +5,22 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import io.github.viren070.aiostreams.logs.AppLog
 import io.github.viren070.aiostreams.mpv.MpvEngine
 import io.github.viren070.aiostreams.natives.Thumbnails
 import java.io.File
+import java.util.TreeMap
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Zero-WebView, single-thumbnail seek preview powered directly by Rust `Thumbnails` JNI.
- * Decodes directly from disk cache as compact RGB_565 (~65-115 KB RAM), with instant stale-request
- * cancellation, reusable temp decode buffer, and bounded disk cache.
+ * Zero-WebView, instant single-thumbnail seek preview powered directly by Rust `Thumbnails` JNI.
+ * - Prefetches a coarse-to-fine storyboard (~48 frames across the video) in the background while playing.
+ * - Indexes every cached JPEG in a sorted TreeMap so pressing & holding D-pad Left/Right flips
+ *   through nearest cached frames in ~2ms while throttled live `want()` refines exact keyframes.
+ * - Decodes compact RGB_565 (~65-115 KB RAM) with a reusable temp buffer and bounded disk cache.
  */
 class NativeSeekPreview(
     context: Context,
@@ -30,10 +34,14 @@ class NativeSeekPreview(
     }
 
     private val openGen = AtomicLong(0L)
-    private val wantSeq = AtomicLong(0L)
+    private val latestTargetMs = AtomicLong(-1L)
+    private val cacheLock = Any()
+    private val cachedFrames = TreeMap<Long, File>()
 
     // Accessed only on worker thread:
     private var handle: Long = 0L
+    private var lastShownFile: String? = null
+    private var lastWantUptimeMs: Long = 0L
     private val tempStorage = ByteArray(16 * 1024)
     private val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     private val decodeOpts = BitmapFactory.Options().apply {
@@ -43,14 +51,38 @@ class NativeSeekPreview(
     @Volatile private var lastShownMs: Long = -1L
     @Volatile private var released = false
 
-    fun open(url: String, headers: Map<String, String>, playheadMs: Long, buffering: Boolean) {
+    private val trailingWantRunnable = Runnable {
+        val gen = openGen.get()
+        val target = latestTargetMs.get()
+        if (target < 0L) return@Runnable
+        postWorker {
+            if (released || openGen.get() != gen) return@postWorker
+            val h = handle
+            if (h != 0L) {
+                lastWantUptimeMs = SystemClock.uptimeMillis()
+                runCatching { Thumbnails.want(h, target, lastShownMs) }
+            }
+        }
+    }
+
+    fun open(
+        url: String,
+        headers: Map<String, String>,
+        playheadMs: Long,
+        durationMs: Long = 0L,
+        buffering: Boolean,
+    ) {
         if (released || !url.startsWith("http", ignoreCase = true)) return
         val gen = openGen.incrementAndGet()
         lastShownMs = -1L
+        latestTargetMs.set(-1L)
+        main.removeCallbacksAndMessages(null)
+        synchronized(cacheLock) { cachedFrames.clear() }
         val flatHeaders = headers.flatMap { listOf(it.key, it.value) }.toTypedArray()
         postWorker {
             if (released || openGen.get() != gen) return@postWorker
             closeHandleOnWorker()
+            lastShownFile = null
             if (!cacheDir.exists()) cacheDir.mkdirs()
             val roots = cachedCaPem ?: runCatching { MpvEngine.trustedRoots(appContext).toByteArray() }
                 .getOrNull()?.also { cachedCaPem = it }
@@ -60,9 +92,18 @@ class NativeSeekPreview(
                         AppLog.i(TAG, "seek preview unavailable: $err")
                         return@open
                     }
-                    if (kind != Thumbnails.KIND_SEEK || src == null) return@open
-                    if (released || openGen.get() != gen) return@open
-                    decodeAndDeliver(gen, wantSeq.get(), src, posMs)
+                    if (src == null || released || openGen.get() != gen) return@open
+                    val file = resolveThumbFile(src) ?: return@open
+                    synchronized(cacheLock) { cachedFrames[posMs] = file }
+                    if (kind == Thumbnails.KIND_SEEK) {
+                        decodeAndDeliver(gen, file, posMs)
+                    } else {
+                        // If user is currently scrubbing near this freshly prefetched frame, show it immediately.
+                        val want = latestTargetMs.get()
+                        if (want >= 0L && kotlin.math.abs(posMs - want) <= 90_000L && lastShownFile == null) {
+                            decodeAndDeliver(gen, file, posMs)
+                        }
+                    }
                 }
             }.onFailure {
                 AppLog.w(TAG, "failed to open seek preview: ${it.message}")
@@ -74,22 +115,42 @@ class NativeSeekPreview(
                 } else {
                     handle = opened
                     runCatching { Thumbnails.prepare(opened, playheadMs.coerceAtLeast(0L)) }
+                    val schedule = buildPrefetchSchedule(durationMs, playheadMs)
+                    if (schedule.isNotEmpty()) {
+                        runCatching { Thumbnails.wantRow(opened, schedule, true) }
+                    }
                 }
             }
         }
     }
 
-    /** Requests a single keyframe preview for [positionMs]; older pending decodes are dropped instantly. */
+    /**
+     * Instantly displays the nearest cached frame (if any) and throttles live Rust keyframe
+     * fetches so pressing & holding D-pad Right/Left updates continuously without cancelling itself.
+     */
     fun request(positionMs: Long) {
         if (released) return
         val gen = openGen.get()
-        wantSeq.incrementAndGet()
         val target = positionMs.coerceAtLeast(0L)
+        latestTargetMs.set(target)
+
+        // 1. Instant local cache hit (~2ms) while holding D-pad.
+        val nearest = findNearestCached(target)
+        if (nearest != null) {
+            decodeAndDeliver(gen, nearest.second, nearest.first)
+        }
+
+        // 2. Throttled live keyframe fetch so in-flight decodes complete while holding, plus trailing final fetch.
+        main.removeCallbacks(trailingWantRunnable)
+        main.postDelayed(trailingWantRunnable, TRAILING_WANT_MS)
         postWorker {
             if (released || openGen.get() != gen) return@postWorker
             val h = handle
-            if (h != 0L) {
-                runCatching { Thumbnails.want(h, target, lastShownMs) }
+            if (h == 0L) return@postWorker
+            val now = SystemClock.uptimeMillis()
+            if (now - lastWantUptimeMs >= LIVE_WANT_THROTTLE_MS) {
+                lastWantUptimeMs = now
+                runCatching { Thumbnails.want(h, latestTargetMs.get().coerceAtLeast(0L), lastShownMs) }
             }
         }
     }
@@ -106,20 +167,26 @@ class NativeSeekPreview(
 
     fun close() {
         openGen.incrementAndGet()
-        wantSeq.incrementAndGet()
+        latestTargetMs.set(-1L)
         lastShownMs = -1L
         main.removeCallbacksAndMessages(null)
-        postWorker { closeHandleOnWorker() }
+        synchronized(cacheLock) { cachedFrames.clear() }
+        postWorker {
+            lastShownFile = null
+            closeHandleOnWorker()
+        }
     }
 
     fun release() {
         if (released) return
         released = true
         openGen.incrementAndGet()
-        wantSeq.incrementAndGet()
+        latestTargetMs.set(-1L)
         main.removeCallbacksAndMessages(null)
+        synchronized(cacheLock) { cachedFrames.clear() }
         try {
             worker.execute {
+                lastShownFile = null
                 closeHandleOnWorker()
                 pruneOldCacheDirs()
             }
@@ -127,6 +194,20 @@ class NativeSeekPreview(
             // Already shut down.
         }
         worker.shutdown()
+    }
+
+    private fun findNearestCached(targetMs: Long): Pair<Long, File>? = synchronized(cacheLock) {
+        if (cachedFrames.isEmpty()) return null
+        val floor = cachedFrames.floorEntry(targetMs)
+        val ceil = cachedFrames.ceilingEntry(targetMs)
+        val best = when {
+            floor == null -> ceil
+            ceil == null -> floor
+            (targetMs - floor.key) <= (ceil.key - targetMs) -> floor
+            else -> ceil
+        } ?: return null
+        if (kotlin.math.abs(best.key - targetMs) > MAX_NEAREST_GAP_MS) return null
+        best.key to best.value
     }
 
     private inline fun postWorker(crossinline block: () -> Unit) {
@@ -140,17 +221,16 @@ class NativeSeekPreview(
         }
     }
 
-    private fun decodeAndDeliver(gen: Long, expectedSeq: Long, srcPath: String, positionMs: Long) {
-        val file = resolveThumbFile(srcPath) ?: return
+    private fun decodeAndDeliver(gen: Long, file: File, positionMs: Long) {
         postWorker {
-            if (released || openGen.get() != gen || wantSeq.get() != expectedSeq) return@postWorker
+            if (released || openGen.get() != gen) return@postWorker
+            if (file.path == lastShownFile) return@postWorker
             val bmp = decodeCompactRgb565(file) ?: return@postWorker
-            if (released || openGen.get() != gen || wantSeq.get() != expectedSeq) {
-                return@postWorker
-            }
+            if (released || openGen.get() != gen) return@postWorker
+            lastShownFile = file.path
             lastShownMs = positionMs
             main.post {
-                if (released || openGen.get() != gen || wantSeq.get() != expectedSeq) return@post
+                if (released || openGen.get() != gen) return@post
                 onFrame(bmp, positionMs)
             }
         }
@@ -206,9 +286,40 @@ class NativeSeekPreview(
         const val TARGET_WIDTH_PX = 320
         const val MAX_CACHED_VIDEOS = 4
         const val MAX_CACHE_BYTES = 25L * 1024L * 1024L
+        const val LIVE_WANT_THROTTLE_MS = 180L
+        const val TRAILING_WANT_MS = 140L
+        const val MAX_NEAREST_GAP_MS = 180_000L
         val THUMBNAIL_PATH = Regex("^/thumbnail/([0-9a-f]{16})/([0-9]+)\\.jpg$")
 
         @Volatile
         var cachedCaPem: ByteArray? = null
+
+        /** Coarse-to-fine schedule (~48 frames): covers whole video quickly first, then fills gaps. */
+        fun buildPrefetchSchedule(durationMs: Long, playheadMs: Long): LongArray {
+            if (durationMs < 60_000L) return LongArray(0)
+            val seen = LinkedHashSet<Long>(52)
+            fun addClamped(ms: Long) {
+                val clamped = ms.coerceIn(5_000L, (durationMs - 5_000L).coerceAtLeast(5_000L))
+                val bucket = (clamped / 10_000L) * 10_000L
+                seen.add(bucket)
+            }
+            // Pass 1: 12 coarse points across the whole video for instant fast-seek coverage.
+            val coarseStep = (durationMs / 12L).coerceAtLeast(30_000L)
+            var t = coarseStep / 2
+            while (t < durationMs) {
+                addClamped(t)
+                t += coarseStep
+            }
+            // Pass 2: 6 near-playhead points ahead of current position.
+            for (i in 1..6) addClamped(playheadMs + i * 30_000L)
+            // Pass 3: Fill in finer ~2-minute intervals across the full video (capped at 48 total).
+            val fineStep = (durationMs / 48L).coerceAtLeast(30_000L)
+            t = fineStep
+            while (t < durationMs && seen.size < 48) {
+                addClamped(t)
+                t += fineStep
+            }
+            return seen.toLongArray()
+        }
     }
 }

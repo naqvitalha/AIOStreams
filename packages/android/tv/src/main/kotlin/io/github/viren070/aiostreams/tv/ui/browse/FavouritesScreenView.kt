@@ -14,6 +14,7 @@ import io.github.viren070.aiostreams.tv.data.ApiCache
 import io.github.viren070.aiostreams.tv.data.BrowseLogic
 import io.github.viren070.aiostreams.tv.data.MediaTypeFilter
 import io.github.viren070.aiostreams.tv.databinding.ViewFavouritesBinding
+import io.github.viren070.aiostreams.tv.ui.TvGridLayoutManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,7 +53,7 @@ class FavouritesScreenView(
 
     init {
         binding.favGrid.apply {
-            layoutManager = GridLayoutManager(context, GRID_SPAN).apply { recycleChildrenOnDetach = true }
+            layoutManager = TvGridLayoutManager(context, GRID_SPAN).apply { recycleChildrenOnDetach = true }
             adapter = gridAdapter
             itemAnimator = null
             setHasFixedSize(true)
@@ -179,7 +180,7 @@ class FavouritesScreenView(
     }
 
     companion object {
-        private const val GRID_SPAN = 5
+        private const val GRID_SPAN = 6
         private const val PAGE_SIZE = 48
         private const val MAX_ITEMS = 300
     }

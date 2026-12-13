@@ -1,6 +1,6 @@
 package io.github.viren070.aiostreams.tv.ui.home
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Context
 import android.view.LayoutInflater
 import android.view.View
@@ -23,6 +23,7 @@ import io.github.viren070.aiostreams.tv.data.HomeRow
 import io.github.viren070.aiostreams.tv.data.HomeRowShape
 import io.github.viren070.aiostreams.tv.databinding.ViewHomeBinding
 import io.github.viren070.aiostreams.tv.ui.FocusMemory
+import io.github.viren070.aiostreams.tv.ui.TvContextMenu
 import io.github.viren070.aiostreams.tv.ui.TvVerticalLayoutManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -52,7 +53,7 @@ class HomeScreenView(
 
     private var heroImageJob: Job? = null
     private var heroDetailJob: Job? = null
-    private var activeDialog: AlertDialog? = null
+    private var activeDialog: Dialog? = null
     private var lastHeroId: String? = null
     private var lastBackdropUrl: String? = null
     private var lastLogoUrl: String? = null
@@ -315,7 +316,10 @@ class HomeScreenView(
         loadingRowIds.add(row.id)
         val start = row.items.size
         val idx = rows.indexOfFirst { it.id == row.id }
-        if (idx >= 0) rows[idx] = rows[idx].copy(loadingMore = true)
+        if (idx >= 0) {
+            rows[idx] = rows[idx].copy(loadingMore = true)
+            publishRows()
+        }
         screenScope.launch {
             try {
                 val (more, total) = repo.loadCatalogPage(row, startIndex = start, limit = 20)
@@ -509,13 +513,15 @@ class HomeScreenView(
             }
         }
 
-        val labels = actions.map { it.first }.toTypedArray()
+        val labels = actions.map { it.first }
         activeDialog?.dismiss()
-        activeDialog = AlertDialog.Builder(context, R.style.Theme_AIOStreamsTv_Dialog)
-            .setTitle(item.displayTitle)
-            .setItems(labels) { _, which -> actions[which].second() }
-            .setOnDismissListener { activeDialog = null }
-            .show()
+        activeDialog = TvContextMenu.show(
+            context = context,
+            title = item.displayTitle,
+            items = labels,
+            onDismiss = { activeDialog = null },
+            onPick = { which -> actions[which].second() },
+        )
     }
 
     private fun mutateWatchState(

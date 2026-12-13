@@ -1,6 +1,7 @@
 package io.github.viren070.aiostreams.tv.ui.settings
 
 import android.app.AlertDialog
+import android.app.Dialog
 import android.graphics.Typeface
 import android.text.InputType
 import android.view.LayoutInflater
@@ -29,6 +30,7 @@ import io.github.viren070.aiostreams.tv.data.TvSettingsStore
 import io.github.viren070.aiostreams.tv.databinding.ItemSettingRowBinding
 import io.github.viren070.aiostreams.tv.databinding.ViewSettingsBinding
 import io.github.viren070.aiostreams.tv.player.NativePlaybackState
+import io.github.viren070.aiostreams.tv.ui.TvContextMenu
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,7 +57,7 @@ class SettingsScreenView(
     private val screenScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.Main.immediate)
 
     private var cacheSizeLabel = "Calculating…"
-    private var activeDialog: AlertDialog? = null
+    private var activeDialog: Dialog? = null
 
     private val adapter = SettingsAdapter { row -> row.onClick?.invoke() }
 
@@ -166,6 +168,33 @@ class SettingsScreenView(
             summary = "Applied automatically when starting playback",
             value = PlayerLogic.SUBTITLE_SCALES.firstOrNull { it.first == settings.subtitleScale }?.second ?: "Normal",
         ) { pickSubtitleSize() }
+        rows += Row.Action(
+            id = "audio_lang",
+            title = "Preferred Audio Language",
+            summary = "Auto-selected on start and used to filter the player Audio menu",
+            value = TvSettingsStore.languageLabel(settings.audioLanguage),
+        ) { pickAudioLanguage() }
+        rows += Row.Action(
+            id = "sub_lang",
+            title = "Preferred Subtitle Language",
+            summary = "Auto-selected on start and used to filter the player Subtitles menu",
+            value = TvSettingsStore.languageLabel(settings.subtitleLanguage),
+        ) { pickSubtitleLanguage() }
+        rows += Row.Action(
+            id = "sub_mode",
+            title = "Subtitle Mode",
+            summary = "Auto follows account preference; Forced shows only foreign-dialogue subs",
+            value = subtitleModeLabel(settings.subtitleMode),
+        ) { pickSubtitleMode() }
+        rows += Row.Action(
+            id = "filter_tracks",
+            title = "Filter Tracks to Preferred Language",
+            summary = "Show preferred languages first in player Audio & Subtitles menus",
+            value = if (settings.filterTracksToPreferred) "On" else "Off",
+        ) {
+            settings.filterTracksToPreferred = !settings.filterTracksToPreferred
+            rebuildRows()
+        }
 
         rows += Row.Header("Account")
         if (phase.info.hasFeature("users")) {
@@ -254,6 +283,42 @@ class SettingsScreenView(
         }
     }
 
+    private fun pickAudioLanguage() {
+        val options = TvSettingsStore.LANGUAGES
+        showChoices("Preferred Audio Language", options.map { it.second }, options.indexOfFirst { it.first == settings.audioLanguage }) { idx ->
+            settings.audioLanguage = options[idx].first
+            rebuildRows()
+        }
+    }
+
+    private fun pickSubtitleLanguage() {
+        val options = TvSettingsStore.LANGUAGES
+        showChoices("Preferred Subtitle Language", options.map { it.second }, options.indexOfFirst { it.first == settings.subtitleLanguage }) { idx ->
+            settings.subtitleLanguage = options[idx].first
+            rebuildRows()
+        }
+    }
+
+    private fun pickSubtitleMode() {
+        val options = listOf(
+            TvSettingsStore.SUB_MODE_AUTO to "Auto (Account Default)",
+            TvSettingsStore.SUB_MODE_ALWAYS to "Always",
+            TvSettingsStore.SUB_MODE_FORCED to "Forced Only",
+            TvSettingsStore.SUB_MODE_OFF to "Off",
+        )
+        showChoices("Subtitle Mode", options.map { it.second }, options.indexOfFirst { it.first == settings.subtitleMode }) { idx ->
+            settings.subtitleMode = options[idx].first
+            rebuildRows()
+        }
+    }
+
+    private fun subtitleModeLabel(mode: String): String = when (mode) {
+        TvSettingsStore.SUB_MODE_ALWAYS -> "Always"
+        TvSettingsStore.SUB_MODE_FORCED -> "Forced Only"
+        TvSettingsStore.SUB_MODE_OFF -> "Off"
+        else -> "Auto"
+    }
+
     private fun promptQuickConnectApprove() {
         val density = context.resources.displayMetrics.density
         val padH = (24 * density).toInt()
@@ -331,13 +396,15 @@ class SettingsScreenView(
     }
 
     private fun showChoices(title: String, labels: List<String>, currentIdx: Int, onPick: (Int) -> Unit) {
-        val display = labels.mapIndexed { i, text -> (if (i == currentIdx) "✓  " else "    ") + text }.toTypedArray()
         activeDialog?.dismiss()
-        activeDialog = AlertDialog.Builder(context, R.style.Theme_AIOStreamsTv_Dialog)
-            .setTitle(title)
-            .setItems(display) { _, which -> onPick(which) }
-            .setOnDismissListener { activeDialog = null }
-            .show()
+        activeDialog = TvContextMenu.show(
+            context = context,
+            title = title,
+            items = labels,
+            selectedIndex = currentIdx,
+            onDismiss = { activeDialog = null },
+            onPick = onPick,
+        )
     }
 
     private fun engineLabel(engine: String): String = when (engine) {

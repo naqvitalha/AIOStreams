@@ -1,6 +1,6 @@
 package io.github.viren070.aiostreams.tv.ui.browse
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +20,8 @@ import io.github.viren070.aiostreams.tv.data.HomeRowLogic
 import io.github.viren070.aiostreams.tv.data.MediaTypeFilter
 import io.github.viren070.aiostreams.tv.data.WatchedFilter
 import io.github.viren070.aiostreams.tv.databinding.ViewDiscoverBinding
+import io.github.viren070.aiostreams.tv.ui.TvContextMenu
+import io.github.viren070.aiostreams.tv.ui.TvGridLayoutManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,7 +61,7 @@ class DiscoverScreenView(
     private var loadJob: Job? = null
     private var pageJob: Job? = null
     private var genresJob: Job? = null
-    private var activeDialog: AlertDialog? = null
+    private var activeDialog: Dialog? = null
 
     private val gridAdapter = PosterGridAdapter(
         client = client,
@@ -69,7 +71,7 @@ class DiscoverScreenView(
 
     init {
         binding.discoverGrid.apply {
-            layoutManager = GridLayoutManager(context, GRID_SPAN).apply { recycleChildrenOnDetach = true }
+            layoutManager = TvGridLayoutManager(context, GRID_SPAN).apply { recycleChildrenOnDetach = true }
             adapter = gridAdapter
             itemAnimator = null
             setHasFixedSize(true)
@@ -381,15 +383,20 @@ class DiscoverScreenView(
 
     private fun showChoiceDialog(title: String, labels: Array<String>, onSelect: (Int) -> Unit) {
         activeDialog?.dismiss()
-        activeDialog = AlertDialog.Builder(context, R.style.Theme_AIOStreamsTv_Dialog)
-            .setTitle(title)
-            .setItems(labels) { _, which -> onSelect(which) }
-            .setOnDismissListener { activeDialog = null }
-            .show()
+        val selected = labels.indexOfFirst { it.startsWith("✓") }
+        val clean = labels.map { it.removePrefix("✓  ").removePrefix("    ") }
+        activeDialog = TvContextMenu.show(
+            context = context,
+            title = title,
+            items = clean,
+            selectedIndex = selected,
+            onDismiss = { activeDialog = null },
+            onPick = onSelect,
+        )
     }
 
     companion object {
-        private const val GRID_SPAN = 5
+        private const val GRID_SPAN = 6
         private const val PAGE_SIZE = 30
         private const val MAX_ITEMS = 300
     }

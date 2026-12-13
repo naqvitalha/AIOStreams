@@ -321,14 +321,23 @@ class TvShellView(
         startMs: Long,
     ) {
         val cfg = phase.user.configuration
-        val audioLangs = cfg?.audioLanguagePreference?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-        val subLangs = cfg?.subtitleLanguagePreference?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-        val subMode = when (cfg?.subtitleMode?.lowercase()) {
-            "always" -> SubtitleMode.ALWAYS
-            "smart" -> SubtitleMode.SMART
-            "onlyforced", "forced" -> SubtitleMode.FORCED
-            "none" -> SubtitleMode.NONE
-            else -> SubtitleMode.DEFAULT
+        val cfgAudio = cfg?.audioLanguagePreference?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val cfgSub = cfg?.subtitleLanguagePreference?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val s = app.settingsStore
+        val audioLangs = s.audioLanguage.takeIf { it.isNotBlank() }?.let(::listOf)
+            ?: cfgAudio.ifEmpty { s.effectiveAudioLanguages(phase.syncedPrefs) }
+        val subLangs = s.subtitleLanguage.takeIf { it.isNotBlank() }?.let(::listOf)
+            ?: cfgSub.ifEmpty { s.effectiveSubtitleLanguages(phase.syncedPrefs) }
+        val subMode = if (s.subtitleMode != io.github.viren070.aiostreams.tv.data.TvSettingsStore.SUB_MODE_AUTO) {
+            s.effectiveSubtitleMode(phase.syncedPrefs)
+        } else {
+            when (cfg?.subtitleMode?.lowercase()) {
+                "always" -> SubtitleMode.ALWAYS
+                "smart" -> SubtitleMode.SMART
+                "onlyforced", "forced" -> SubtitleMode.FORCED
+                "none" -> SubtitleMode.NONE
+                else -> SubtitleMode.DEFAULT
+            }
         }
         onStartPlayback(
             PlaybackLaunchRequest(

@@ -29,6 +29,7 @@ data class HomeRow(
     val shape: HomeRowShape,
     val parentId: String? = null,
     val includeTypes: String? = null,
+    val genreRequired: Boolean = false,
     val items: List<BaseItemDto> = emptyList(),
     val totalCount: Int = 0,
     val loading: Boolean = false,
@@ -180,7 +181,7 @@ class HomeRepository(
         val nextUp = nextUpDeferred.await()
         nextUpIds = nextUp.mapTo(HashSet()) { it.id }
         val upcoming = upcomingDeferred.await()
-        val libraries = HomeRowLogic.shownLibraries(viewsDeferred.await(), info.hasFeature("genreRequired"))
+        val libraries = HomeRowLogic.shownLibraries(viewsDeferred.await(), genreRequiredFeature = false)
 
         if (resume.isNotEmpty() || nextUp.isNotEmpty() || upcoming.isNotEmpty() || libraries.isNotEmpty()) {
             apiCache?.write(
@@ -243,24 +244,51 @@ class HomeRepository(
                 shape = HomeRowShape.POSTER,
                 parentId = libId,
                 includeTypes = HomeRowLogic.libraryTypes(lib),
+                genreRequired = lib.aiostreams?.genreRequired == true,
                 loading = true,
             )
         }
         return rows
     }
 
+    private val defaultGenreByParent = HashMap<String, String?>()
+
     suspend fun loadCatalogPage(row: HomeRow, startIndex: Int, limit: Int = 20): Pair<List<BaseItemDto>, Int> {
         val parentId = row.parentId ?: return emptyList<BaseItemDto>() to 0
         val sortBy = if (info.stock) "DateCreated,SortName" else null
-        val res = client.catalogItems(
-            userId = userId,
-            parentId = parentId,
-            includeItemTypes = row.includeTypes,
-            startIndex = startIndex,
-            limit = limit,
-            sortBy = sortBy,
-            descending = info.stock,
-        )
+        val genreId = if (row.genreRequired) {
+            if (!defaultGenreByParent.containsKey(parentId)) {
+                val genres = suspendRunCatching { client.genres(userId, parentId, row.includeTypes).items }
+                    .getOrDefault(emptyList())
+                val none = genres.firstOrNull { it.name.equals("None", ignoreCase = true) }
+                defaultGenreByParent[parentId] = (none ?: genres.firstOrNull())?.id
+            }
+            defaultGenreByParent[parentId]
+        } else {
+            null
+        }
+        val res = if (!genreId.isNullOrBlank()) {
+            client.discoverItems(
+                userId = userId,
+                parentId = parentId,
+                includeItemTypes = row.includeTypes,
+                genreId = genreId,
+                sortBy = sortBy,
+                descending = info.stock,
+                startIndex = startIndex,
+                limit = limit,
+            )
+        } else {
+            client.catalogItems(
+                userId = userId,
+                parentId = parentId,
+                includeItemTypes = row.includeTypes,
+                startIndex = startIndex,
+                limit = limit,
+                sortBy = sortBy,
+                descending = info.stock,
+            )
+        }
         if (startIndex == 0 && res.items.isNotEmpty()) {
             apiCache?.write(cacheScope, "cat:$parentId", BaseItemQueryResult.serializer(), res)
         }

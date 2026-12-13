@@ -107,7 +107,7 @@ class HomeRowsAdapter(
                 val row = boundRow ?: return@HomeCardsAdapter
                 focusMemory.record(row.id, pos)
                 onItemFocused(row.id, item)
-                if (row.canLoadMore && pos >= row.items.size - 6) {
+                if (row.canLoadMore && pos >= row.items.size - 8) {
                     onLoadMore(row)
                 }
             },
@@ -126,7 +126,7 @@ class HomeRowsAdapter(
             val prev = boundRow
             val sameRow = prev != null && prev.id == row.id
             boundRow = row
-            binding.rowTitle.text = row.title
+            binding.rowTitle.text = if (row.loadingMore) "${row.title}  ·  Loading…" else row.title
             if (!sameRow || prev.items != row.items) {
                 cardsAdapter.submitList(row.items) {
                     if (!sameRow && boundRow?.id == row.id && row.items.isNotEmpty()) {
@@ -147,6 +147,7 @@ class HomeRowsAdapter(
             a.title == b.title &&
                 a.shape == b.shape &&
                 a.loading == b.loading &&
+                a.loadingMore == b.loadingMore &&
                 a.loadedOnce == b.loadedOnce &&
                 a.totalCount == b.totalCount &&
                 a.items == b.items

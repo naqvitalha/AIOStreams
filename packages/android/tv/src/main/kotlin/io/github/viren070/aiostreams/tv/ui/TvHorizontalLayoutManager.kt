@@ -3,6 +3,7 @@ package io.github.viren070.aiostreams.tv.ui
 import android.content.Context
 import android.graphics.Rect
 import android.view.View
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
@@ -84,6 +85,66 @@ class TvHorizontalLayoutManager(
                 } else {
                     findViewByPosition(pos - 1) ?: run {
                         scrollToPosition(pos - 1)
+                        focused
+                    }
+                }
+            }
+            else -> super.onInterceptFocusSearch(focused, direction)
+        }
+    }
+}
+
+/**
+ * TV GridLayoutManager that traps D-pad Right at the end of each row, traps Down at the bottom
+ * row (holding focus during progressive loading instead of leaking to the side menu), and only
+ * lets column 0 escape Left into the side navigation rail.
+ */
+class TvGridLayoutManager(
+    context: Context,
+    spanCount: Int,
+) : GridLayoutManager(context, spanCount) {
+
+    override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
+        extraLayoutSpace[0] = 420
+        extraLayoutSpace[1] = 420
+    }
+
+    override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
+        val itemView = findContainingItemView(focused) ?: return super.onInterceptFocusSearch(focused, direction)
+        val pos = getPosition(itemView)
+        if (pos == RecyclerView.NO_POSITION) return super.onInterceptFocusSearch(focused, direction)
+
+        return when (direction) {
+            View.FOCUS_RIGHT -> {
+                val atRowEnd = (pos + 1) % spanCount == 0 || pos >= itemCount - 1
+                if (atRowEnd) focused else findViewByPosition(pos + 1) ?: focused
+            }
+            View.FOCUS_LEFT -> {
+                if (pos % spanCount == 0) null else findViewByPosition(pos - 1) ?: focused
+            }
+            View.FOCUS_DOWN -> {
+                val target = pos + spanCount
+                if (target >= itemCount) {
+                    val lastRowStart = ((itemCount - 1) / spanCount) * spanCount
+                    if (pos < lastRowStart) {
+                        findViewByPosition(itemCount - 1) ?: focused
+                    } else {
+                        focused
+                    }
+                } else {
+                    findViewByPosition(target) ?: run {
+                        scrollToPosition(target)
+                        focused
+                    }
+                }
+            }
+            View.FOCUS_UP -> {
+                val target = pos - spanCount
+                if (target < 0) {
+                    null // Let focus move up to filter bar / search bar cleanly.
+                } else {
+                    findViewByPosition(target) ?: run {
+                        scrollToPosition(target)
                         focused
                     }
                 }

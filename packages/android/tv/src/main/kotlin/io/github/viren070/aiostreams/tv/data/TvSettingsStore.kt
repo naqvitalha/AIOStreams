@@ -2,6 +2,7 @@ package io.github.viren070.aiostreams.tv.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.viren070.aiostreams.playback.SubtitleMode
 import io.github.viren070.aiostreams.tv.player.NativePlaybackState
 
 /**
@@ -60,6 +61,51 @@ class TvSettingsStore internal constructor(
             if (value in SUBTITLE_SCALES) prefs.edit().putFloat(KEY_SUBTITLE_SCALE, value.toFloat()).apply()
         }
 
+    /** ISO-639-2 code (e.g. "eng", "hin") or "" for Auto (follow account synced pref). */
+    var audioLanguage: String
+        get() = prefs.getString(KEY_AUDIO_LANG, "")?.takeIf { code -> LANGUAGES.any { it.first == code } } ?: ""
+        set(value) {
+            if (LANGUAGES.any { it.first == value }) prefs.edit().putString(KEY_AUDIO_LANG, value).apply()
+        }
+
+    var subtitleLanguage: String
+        get() = prefs.getString(KEY_SUBTITLE_LANG, "")?.takeIf { code -> LANGUAGES.any { it.first == code } } ?: ""
+        set(value) {
+            if (LANGUAGES.any { it.first == value }) prefs.edit().putString(KEY_SUBTITLE_LANG, value).apply()
+        }
+
+    /** `auto`, `always`, `forced`, or `off`. */
+    var subtitleMode: String
+        get() = prefs.getString(KEY_SUBTITLE_MODE, SUB_MODE_AUTO)?.takeIf { it in SUB_MODES } ?: SUB_MODE_AUTO
+        set(value) {
+            if (value in SUB_MODES) prefs.edit().putString(KEY_SUBTITLE_MODE, value).apply()
+        }
+
+    var filterTracksToPreferred: Boolean
+        get() = prefs.getBoolean(KEY_FILTER_TRACKS, true)
+        set(value) = prefs.edit().putBoolean(KEY_FILTER_TRACKS, value).apply()
+
+    fun effectiveAudioLanguages(syncedPrefs: Map<String, String>): List<String> {
+        if (audioLanguage.isNotBlank()) return listOf(audioLanguage)
+        return parseLangCsv(syncedPrefs["audioLanguages"] ?: syncedPrefs["audioLanguage"])
+    }
+
+    fun effectiveSubtitleLanguages(syncedPrefs: Map<String, String>): List<String> {
+        if (subtitleLanguage.isNotBlank()) return listOf(subtitleLanguage)
+        return parseLangCsv(syncedPrefs["subtitleLanguages"] ?: syncedPrefs["subtitleLanguage"])
+    }
+
+    fun effectiveSubtitleMode(syncedPrefs: Map<String, String>): SubtitleMode {
+        val raw = if (subtitleMode != SUB_MODE_AUTO) subtitleMode else syncedPrefs["subtitleMode"].orEmpty()
+        return when (raw.lowercase()) {
+            SUB_MODE_ALWAYS -> SubtitleMode.ALWAYS
+            "smart" -> SubtitleMode.SMART
+            SUB_MODE_FORCED, "onlyforced" -> SubtitleMode.FORCED
+            SUB_MODE_OFF, "none" -> SubtitleMode.NONE
+            else -> SubtitleMode.DEFAULT
+        }
+    }
+
     /** Device override for auto-playing the first stream (null = follow account synced pref). */
     var autoPlayFirstOverride: Boolean?
         get() = if (prefs.contains(KEY_AUTO_PLAY_FIRST)) prefs.getBoolean(KEY_AUTO_PLAY_FIRST, false) else null
@@ -85,10 +131,19 @@ class TvSettingsStore internal constructor(
         private const val KEY_NIGHT_MODE = "night_mode"
         private const val KEY_SUBTITLE_SCALE = "subtitle_scale"
         private const val KEY_AUTO_PLAY_FIRST = "auto_play_first"
+        private const val KEY_AUDIO_LANG = "audio_language"
+        private const val KEY_SUBTITLE_LANG = "subtitle_language"
+        private const val KEY_SUBTITLE_MODE = "subtitle_mode"
+        private const val KEY_FILTER_TRACKS = "filter_tracks_preferred"
 
         const val PASSTHROUGH_AUTO = "auto"
         const val PASSTHROUGH_ALWAYS = "always"
         const val PASSTHROUGH_OFF = "off"
+
+        const val SUB_MODE_AUTO = "auto"
+        const val SUB_MODE_ALWAYS = "always"
+        const val SUB_MODE_FORCED = "forced"
+        const val SUB_MODE_OFF = "off"
 
         val ENGINES = setOf(
             NativePlaybackState.ENGINE_AUTO,
@@ -96,7 +151,56 @@ class TvSettingsStore internal constructor(
             NativePlaybackState.ENGINE_MPV,
         )
         val PASSTHROUGH_MODES = setOf(PASSTHROUGH_AUTO, PASSTHROUGH_ALWAYS, PASSTHROUGH_OFF)
+        val SUB_MODES = setOf(SUB_MODE_AUTO, SUB_MODE_ALWAYS, SUB_MODE_FORCED, SUB_MODE_OFF)
         val DIALOGUE_BOOSTS = listOf(0, 3, 6, 9, 12)
         val SUBTITLE_SCALES = PlayerLogic.SUBTITLE_SCALES.map { it.first }
+        val LANGUAGES = listOf(
+            "" to "Auto (Account Default)",
+            "eng" to "English",
+            "hin" to "Hindi",
+            "spa" to "Spanish",
+            "fre" to "French",
+            "ger" to "German",
+            "jpn" to "Japanese",
+            "kor" to "Korean",
+            "ita" to "Italian",
+            "por" to "Portuguese",
+            "ara" to "Arabic",
+            "zho" to "Chinese",
+            "rus" to "Russian",
+        )
+
+        fun languageLabel(code: String): String =
+            LANGUAGES.firstOrNull { it.first == code }?.second ?: code.uppercase()
+
+        fun matchesPreferredLanguage(trackLang: String?, trackLabel: String?, preferred: List<String>): Boolean {
+            if (preferred.isEmpty()) return true
+            val lang = trackLang?.trim()?.lowercase().orEmpty()
+            val label = trackLabel?.trim()?.lowercase().orEmpty()
+            return preferred.any { pref ->
+                val p = pref.trim().lowercase()
+                if (p.isEmpty()) return@any true
+                val aliases = LANG_ALIASES[p] ?: listOf(p)
+                aliases.any { a -> lang == a || lang.startsWith("$a-") || label.contains(a) }
+            }
+        }
+
+        private fun parseLangCsv(raw: String?): List<String> =
+            raw.orEmpty().split(',', ';', ' ').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+
+        private val LANG_ALIASES = mapOf(
+            "eng" to listOf("eng", "en", "english"),
+            "hin" to listOf("hin", "hi", "hindi"),
+            "spa" to listOf("spa", "es", "spanish", "español"),
+            "fre" to listOf("fre", "fra", "fr", "french", "français"),
+            "ger" to listOf("ger", "deu", "de", "german", "deutsch"),
+            "jpn" to listOf("jpn", "ja", "japanese"),
+            "kor" to listOf("kor", "ko", "korean"),
+            "ita" to listOf("ita", "it", "italian"),
+            "por" to listOf("por", "pt", "portuguese"),
+            "ara" to listOf("ara", "ar", "arabic"),
+            "zho" to listOf("zho", "chi", "zh", "chinese"),
+            "rus" to listOf("rus", "ru", "russian"),
+        )
     }
 }

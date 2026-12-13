@@ -1,6 +1,6 @@
 package io.github.viren070.aiostreams.tv.ui.player
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.text.format.DateFormat
@@ -11,12 +11,15 @@ import android.view.ViewGroup
 import androidx.core.view.isVisible
 import io.github.viren070.aiostreams.playback.Fit
 import io.github.viren070.aiostreams.tv.R
+import io.github.viren070.aiostreams.tv.TvApp
 import io.github.viren070.aiostreams.tv.api.BaseItemDto
 import io.github.viren070.aiostreams.tv.data.PlayerLogic
+import io.github.viren070.aiostreams.tv.data.TvSettingsStore
 import io.github.viren070.aiostreams.tv.databinding.ViewPlayerOverlayBinding
 import io.github.viren070.aiostreams.tv.player.NativePlaybackState
 import io.github.viren070.aiostreams.tv.player.NativePlayerController
 import io.github.viren070.aiostreams.tv.player.NativeSeekPreview
+import io.github.viren070.aiostreams.tv.ui.TvContextMenu
 import io.github.viren070.aiostreams.tv.ui.picker.StreamPickerView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +53,7 @@ class PlayerOverlayView(
     private var scrubCommitJob: Job? = null
     private var thumbDebounceJob: Job? = null
     private var upNextJob: Job? = null
-    private var activeDialog: AlertDialog? = null
+    private var activeDialog: Dialog? = null
 
     private var lastState = NativePlaybackState()
     private var lastRenderedPosSec = -1L
@@ -298,7 +301,7 @@ class PlayerOverlayView(
         } else if (url != null && url != openedPreviewUrl && state.started && !state.buffering) {
             openedPreviewUrl = url
             clearPreviewImage()
-            seekPreview.open(url, state.streamHeaders, state.positionMs, state.buffering)
+            seekPreview.open(url, state.streamHeaders, state.positionMs, state.durationMs, state.buffering)
         }
         if (state.buffering != prev.buffering) {
             seekPreview.setBuffering(state.buffering)
@@ -416,7 +419,7 @@ class PlayerOverlayView(
         val url = lastState.streamUrl
         if (url != null && openedPreviewUrl != url && controller.currentLaunch?.isLive != true) {
             openedPreviewUrl = url
-            seekPreview.open(url, lastState.streamHeaders, lastState.positionMs, lastState.buffering)
+            seekPreview.open(url, lastState.streamHeaders, lastState.positionMs, lastState.durationMs, lastState.buffering)
         }
 
         val now = SystemClock.uptimeMillis()
@@ -447,11 +450,7 @@ class PlayerOverlayView(
         updatePreviewCardPosition(scrubTargetMs, dur)
 
         thumbDebounceJob?.cancel()
-        val requestedPos = scrubTargetMs
-        thumbDebounceJob = overlayScope.launch {
-            delay(if (scrubTapCount == 1) 0L else THUMB_DEBOUNCE_MS)
-            seekPreview.request(requestedPos)
-        }
+        seekPreview.request(scrubTargetMs)
 
         scrubCommitJob?.cancel()
         scrubCommitJob = overlayScope.launch {
@@ -603,31 +602,75 @@ class PlayerOverlayView(
 
     // region Track / Chapter / Episode / Speed-Fit sheets
 
-    private fun openAudioDialog() {
-        val tracks = lastState.tracks.filter { it.type == "audio" }
-        if (tracks.isEmpty()) return
-        val labels = tracks.map { t ->
-            val prefix = if (t.id == lastState.activeAudioId) "✓  " else "    "
-            prefix + PlayerLogic.formatTrackLabel(t)
-        }.toTypedArray()
-        showListDialog("Audio Track", labels) { which ->
-            controller.selectAudio(tracks[which].id)
+    private fun openAudioDialog(showAll: Boolean = false) {
+        val allTracks = lastState.tracks.filter { it.type == "audio" }
+        if (allTracks.isEmpty()) return
+        val settings = (context.applicationContext as TvApp).settingsStore
+        val preferred = controller.currentLaunch?.audioLanguages.orEmpty()
+        val filtered = if (!showAll && settings.filterTracksToPreferred && preferred.isNotEmpty()) {
+            allTracks.filter { t ->
+                t.id == lastState.activeAudioId ||
+                    TvSettingsStore.matchesPreferredLanguage(t.language, PlayerLogic.formatTrackLabel(t), preferred)
+            }
+        } else {
+            allTracks
+        }
+        val shown = filtered.ifEmpty { allTracks }
+        val hiddenCount = allTracks.size - shown.size
+        val items = ArrayList<Pair<String, () -> Unit>>(shown.size + 1)
+        var selectedIdx = -1
+        for (t in shown) {
+            if (t.id == lastState.activeAudioId) selectedIdx = items.size
+            items += PlayerLogic.formatTrackLabel(t) to { controller.selectAudio(t.id) }
+        }
+        if (hiddenCount > 0) {
+            items += "Show all languages (${allTracks.size})" to { openAudioDialog(showAll = true) }
+        }
+        showListDialog("Audio Track", items.map { it.first }, selectedIdx) { which ->
+            items[which].second()
         }
     }
 
-    private fun openSubtitlesDialog() {
-        val embedded = lastState.tracks.filter { it.type == "subtitle" }
-        val loadedUrls = embedded.mapNotNullTo(HashSet()) { it.url }
-        val external = lastState.externalSubtitles.filter { it.url !in loadedUrls }
+    private fun openSubtitlesDialog(showAll: Boolean = false) {
+        val allEmbedded = lastState.tracks.filter { it.type == "subtitle" }
+        val loadedUrls = allEmbedded.mapNotNullTo(HashSet()) { it.url }
+        val allExternal = lastState.externalSubtitles.filter { it.url !in loadedUrls }
+        val settings = (context.applicationContext as TvApp).settingsStore
+        val preferred = controller.currentLaunch?.subtitleLanguages.orEmpty()
+        val filterActive = !showAll && settings.filterTracksToPreferred && preferred.isNotEmpty()
+
+        val embedded = if (filterActive) {
+            allEmbedded.filter { t ->
+                t.id == lastState.activeSubtitleId ||
+                    t.forced ||
+                    TvSettingsStore.matchesPreferredLanguage(t.language, PlayerLogic.formatTrackLabel(t), preferred)
+            }.ifEmpty { allEmbedded }
+        } else {
+            allEmbedded
+        }
+        val external = if (filterActive) {
+            allExternal.filter { ext ->
+                TvSettingsStore.matchesPreferredLanguage(ext.language, ext.title, preferred)
+            }
+        } else {
+            allExternal
+        }
+        val totalTracks = allEmbedded.size + allExternal.size
+        val shownTracks = embedded.size + external.size
+        val hiddenCount = totalTracks - shownTracks
+
         val items = ArrayList<Pair<String, () -> Unit>>()
-        val offPrefix = if (lastState.activeSubtitleId == null) "✓  " else "    "
-        items += "${offPrefix}Off" to { controller.selectSubtitle(null) }
+        var selectedIdx = if (lastState.activeSubtitleId == null) 0 else -1
+        items += "Off" to { controller.selectSubtitle(null) }
         for (t in embedded) {
-            val p = if (t.id == lastState.activeSubtitleId) "✓  " else "    "
-            items += (p + PlayerLogic.formatTrackLabel(t)) to { controller.selectSubtitle(t.id) }
+            if (t.id == lastState.activeSubtitleId) selectedIdx = items.size
+            items += PlayerLogic.formatTrackLabel(t) to { controller.selectSubtitle(t.id) }
         }
         for (ext in external) {
-            items += ("+  [Addon] ${ext.title}") to { controller.addExternalSubtitle(ext) }
+            items += "[Addon] ${ext.title}" to { controller.addExternalSubtitle(ext) }
+        }
+        if (hiddenCount > 0) {
+            items += "Show all languages ($totalTracks)" to { openSubtitlesDialog(showAll = true) }
         }
         val curDelaySec = lastState.subtitleDelayMs / 1000.0
         items += "Timing: -0.5s (now ${"%.1f".format(curDelaySec)}s)" to {
@@ -640,10 +683,10 @@ class PlayerOverlayView(
             items += "Timing: Reset (0.0s)" to { controller.setSubtitleDelayMs(0.0) }
         }
         for ((scale, name) in PlayerLogic.SUBTITLE_SCALES) {
-            val p = if (lastState.subtitleScale == scale) "✓  " else "    "
-            items += "${p}Size: $name" to { controller.setSubtitleScale(scale) }
+            val mark = if (lastState.subtitleScale == scale) " · Active" else ""
+            items += "Size: $name$mark" to { controller.setSubtitleScale(scale) }
         }
-        showListDialog("Subtitles", items.map { it.first }.toTypedArray()) { which ->
+        showListDialog("Subtitles", items.map { it.first }, selectedIdx) { which ->
             items[which].second()
         }
     }
@@ -651,12 +694,14 @@ class PlayerOverlayView(
     private fun openChaptersDialog() {
         val chapters = lastState.chapters
         if (chapters.isEmpty()) return
+        val curMs = lastState.positionMs
+        val currentIdx = chapters.indexOfLast { it.startMs <= curMs }
         val labels = chapters.mapIndexed { idx, ch ->
             val time = StreamPickerView.formatClock(ch.startMs.toLong())
             val title = ch.title?.takeIf { it.isNotBlank() } ?: "Chapter ${idx + 1}"
             "$time  ·  $title"
-        }.toTypedArray()
-        showListDialog("Chapters", labels) { which ->
+        }
+        showListDialog("Chapters", labels, currentIdx) { which ->
             controller.seekTo(chapters[which].startMs.toLong())
         }
     }
@@ -666,11 +711,9 @@ class PlayerOverlayView(
         if (eps.isEmpty()) return
         val currentId = controller.currentLaunch?.item?.id
         val binge = controller.currentLaunch?.source?.aiostreams?.bingeGroup
-        val labels = eps.map { ep ->
-            val prefix = if (ep.id == currentId) "▶  " else "    "
-            prefix + (ep.episodeSubtitle ?: ep.displayTitle)
-        }.toTypedArray()
-        showListDialog("Episodes", labels) { which ->
+        val currentIdx = eps.indexOfFirst { it.id == currentId }
+        val labels = eps.map { ep -> ep.episodeSubtitle ?: ep.displayTitle }
+        showListDialog("Episodes", labels, currentIdx) { which ->
             val picked = eps[which]
             if (picked.id != currentId) {
                 cancelUpNext(dismissed = true)
@@ -681,35 +724,39 @@ class PlayerOverlayView(
 
     private fun openSpeedFitDialog() {
         val items = ArrayList<Pair<String, () -> Unit>>()
+        var selectedIdx = -1
         for (spd in PlayerLogic.PLAYBACK_SPEEDS) {
-            val p = if (lastState.speed == spd) "✓  " else "    "
-            items += "${p}Speed: ${spd}×" to { controller.setSpeed(spd) }
+            if (lastState.speed == spd) selectedIdx = items.size
+            items += "Speed: ${spd}×" to { controller.setSpeed(spd) }
         }
         for (fit in Fit.entries) {
-            val p = if (lastState.fit == fit) "✓  " else "    "
             val name = when (fit) {
                 Fit.FIT -> "Fit (Original)"
                 Fit.CROP -> "Crop (Fill Screen)"
                 Fit.STRETCH -> "Stretch"
             }
-            items += "${p}Video: $name" to { controller.setFit(fit) }
+            val mark = if (lastState.fit == fit) " · Active" else ""
+            items += "Video: $name$mark" to { controller.setFit(fit) }
         }
-        showListDialog("Speed & Aspect Fit", items.map { it.first }.toTypedArray()) { which ->
+        showListDialog("Speed & Aspect Fit", items.map { it.first }, selectedIdx) { which ->
             items[which].second()
         }
     }
 
-    private fun showListDialog(title: String, labels: Array<String>, onSelect: (Int) -> Unit) {
+    private fun showListDialog(title: String, labels: List<String>, selectedIdx: Int = -1, onSelect: (Int) -> Unit) {
         autoHideJob?.cancel()
         activeDialog?.dismiss()
-        activeDialog = AlertDialog.Builder(context, R.style.Theme_AIOStreamsTv_Dialog)
-            .setTitle(title)
-            .setItems(labels) { _, which -> onSelect(which) }
-            .setOnDismissListener {
+        activeDialog = TvContextMenu.show(
+            context = context,
+            title = title,
+            items = labels,
+            selectedIndex = selectedIdx,
+            onDismiss = {
                 activeDialog = null
                 scheduleAutoHide()
-            }
-            .show()
+            },
+            onPick = onSelect,
+        )
     }
 
     // endregion

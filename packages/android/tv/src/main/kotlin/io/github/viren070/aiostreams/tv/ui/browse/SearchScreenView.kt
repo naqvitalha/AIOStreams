@@ -19,6 +19,7 @@ import io.github.viren070.aiostreams.tv.api.suspendRunCatching
 import io.github.viren070.aiostreams.tv.data.MediaTypeFilter
 import io.github.viren070.aiostreams.tv.databinding.ItemSeasonPillBinding
 import io.github.viren070.aiostreams.tv.databinding.ViewSearchBinding
+import io.github.viren070.aiostreams.tv.ui.TvGridLayoutManager
 import io.github.viren070.aiostreams.tv.ui.TvHorizontalLayoutManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +60,7 @@ class SearchScreenView(
 
     init {
         binding.searchResultsGrid.apply {
-            layoutManager = GridLayoutManager(context, GRID_SPAN).apply { recycleChildrenOnDetach = true }
+            layoutManager = TvGridLayoutManager(context, GRID_SPAN).apply { recycleChildrenOnDetach = true }
             adapter = resultsAdapter
             itemAnimator = null
             setHasFixedSize(true)
@@ -275,6 +276,6 @@ class SearchScreenView(
     }
 
     companion object {
-        private const val GRID_SPAN = 5
+        private const val GRID_SPAN = 6
     }
 }
