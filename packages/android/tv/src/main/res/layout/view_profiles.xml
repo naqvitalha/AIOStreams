@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="40dp">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Who's watching?"
+        android:textColor="@color/tv_text_primary"
+        android:textSize="26sp"
+        android:textStyle="bold" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/profiles_list"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:overScrollMode="never" />
+
+    <!-- Shown when a selected profile requires a PIN or password. -->
+    <LinearLayout
+        android:id="@+id/profile_secret_panel"
+        android:layout_width="360dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:background="@drawable/bg_tv_card"
+        android:orientation="vertical"
+        android:padding="18dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/profile_secret_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/profile_password_input"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_tv_input"
+            android:hint="Configuration password"
+            android:imeOptions="actionNext"
+            android:inputType="textPassword"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:textColor="@color/tv_text_primary"
+            android:textColorHint="#6E7891"
+            android:visibility="gone" />
+
+        <EditText
+            android:id="@+id/profile_pin_input"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_tv_input"
+            android:hint="PIN"
+            android:imeOptions="actionGo"
+            android:inputType="numberPassword"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:textColor="@color/tv_text_primary"
+            android:textColorHint="#6E7891"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btn_profile_continue"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_tv_button"
+            android:text="Continue"
+            android:textAllCaps="false"
+            android:textColor="@color/tv_button_text"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/profiles_error"
+        android:layout_width="wrap_content"
+        android:layout_height="22dp"
+        android:layout_marginTop="10dp"
+        android:textColor="#FFFF8A8A"
+        android:textSize="13sp" />
+
+    <Button
+        android:id="@+id/btn_profiles_back"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_tv_button"
+        android:paddingStart="22dp"
+        android:paddingEnd="22dp"
+        android:text="Back"
+        android:textAllCaps="false"
+        android:textColor="@color/tv_button_text" />
+</LinearLayout>
