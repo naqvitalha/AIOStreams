@@ -150,8 +150,7 @@ class PlayerOverlayView(
         overlayScope.launch {
             controller.uiState.collect(::render)
         }
-        // Keep HUD hidden during initial load so HDR/Dolby Vision mode switching never flashes bright controls.
-        hideControls()
+        showControls(requestFocus = true)
     }
 
     /** Intercepts Fire TV remote keys cleanly (both DOWN and UP for handled media keys). */
@@ -372,7 +371,7 @@ class PlayerOverlayView(
                 if (state.paused) R.drawable.ic_player_play else R.drawable.ic_player_pause,
             )
         }
-        binding.playerPauseBadge.isVisible = state.paused && state.started && !state.buffering && !scrubbing && state.error == null
+        binding.playerPauseBadge.isVisible = state.paused && state.started && !state.buffering && !scrubbing && state.error == null && !controller.isHdmiRelinking()
         if (state.speed != prev.speed || state.fit != prev.fit) {
             val speedLabel = if (state.speed == 1.0) "1×" else "${state.speed}×"
             val fitLabel = when (state.fit) {
@@ -465,15 +464,17 @@ class PlayerOverlayView(
             updateClockAndProgress(state.positionMs, state.durationMs, state.speed)
         }
 
-        if (state.paused && !prev.paused) {
+        val relinking = controller.isHdmiRelinking()
+        val becameReady = (state.videoReady && !prev.videoReady) || (state.started && !prev.started)
+        if (state.paused && !prev.paused && !relinking) {
             showControls(requestFocus = true)
-        } else if (state.started && !prev.started) {
-            if (!state.paused && !scrubbing && activeDialog == null) {
+        } else if (becameReady) {
+            if ((!state.paused || relinking) && !scrubbing && activeDialog == null) {
                 hideControls()
             } else {
                 scheduleAutoHide()
             }
-        } else if (!state.paused && prev.paused) {
+        } else if (!state.paused && prev.paused && !relinking) {
             scheduleAutoHide()
         }
     }
