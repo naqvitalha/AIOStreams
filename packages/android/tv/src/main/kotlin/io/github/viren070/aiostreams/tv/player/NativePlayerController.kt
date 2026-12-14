@@ -599,8 +599,15 @@ class NativePlayerController(
                         null
                     }
                     val eps = cached?.takeIf { it.isNotEmpty() }
-                        ?: suspendRunCatching { req.client.episodes(req.userId, seriesId, seasonId).items }
-                            .getOrDefault(emptyList())
+                        ?: suspendRunCatching { req.client.episodes(req.userId, seriesId, seasonId) }
+                            .getOrNull()
+                            ?.also { res ->
+                                if (cacheKey != null && res.items.isNotEmpty()) {
+                                    app.apiCache.write(cacheScope, cacheKey, BaseItemQueryResult.serializer(), res)
+                                }
+                            }
+                            ?.items
+                            .orEmpty()
                     if (loadGen.get() != gen) return@launch
                     val nextEp = PlayerLogic.nextEpisodeIn(eps, req.item)
                     _uiState.value = _uiState.value.copy(seasonEpisodes = eps, nextEpisode = nextEp)

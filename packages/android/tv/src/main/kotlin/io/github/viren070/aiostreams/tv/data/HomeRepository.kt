@@ -153,11 +153,19 @@ class HomeRepository(
     var nextUpIds: Set<String> = emptySet()
         private set
 
+    @Volatile
+    private var lastUpcoming: List<BaseItemDto> = emptyList()
+
+    @Volatile
+    private var lastLibraries: List<BaseItemDto> = emptyList()
+
     /** Instant disk-cached Home rows (only top [eagerCatalogLimit] catalogs eagerly so frame 1 paints in <40ms). */
     suspend fun loadCachedInitialRows(eagerCatalogLimit: Int = 4): List<HomeRow> {
         val cache = apiCache ?: return emptyList()
         val snap = cache.read(cacheScope, KEY_HOME_SNAPSHOT, HomeSnapshotDto.serializer()) ?: return emptyList()
         nextUpIds = snap.nextUp.mapTo(HashSet()) { it.id }
+        lastUpcoming = snap.upcoming
+        lastLibraries = snap.libraries
         val baseRows = buildInitialRows(snap.resume, snap.nextUp, snap.upcoming, snap.libraries)
         var catalogIdx = 0
         return coroutineScope {
@@ -194,6 +202,8 @@ class HomeRepository(
         nextUpIds = nextUp.mapTo(HashSet()) { it.id }
         val upcoming = upcomingDeferred.await()
         val libraries = HomeRowLogic.shownLibraries(viewsDeferred.await(), genreRequiredFeature = false)
+        lastUpcoming = upcoming
+        lastLibraries = libraries
 
         if (resume.isNotEmpty() || nextUp.isNotEmpty() || upcoming.isNotEmpty() || libraries.isNotEmpty()) {
             apiCache?.write(
@@ -324,6 +334,7 @@ class HomeRepository(
 
     fun invalidateDetails(itemId: String) {
         detailsCache.remove(itemId)
+        apiCache?.remove(cacheScope, "item:$itemId")
     }
 
     /** Returns null on network failure so existing Continue Watching rows are never wiped transiently. */
@@ -333,6 +344,15 @@ class HomeRepository(
         val r = resumeRes.await().getOrNull() ?: return@coroutineScope null
         val n = nextUpRes.await().getOrNull() ?: return@coroutineScope null
         nextUpIds = n.mapTo(HashSet()) { it.id }
+        val libraries = lastLibraries
+        if (libraries.isNotEmpty() || r.isNotEmpty() || n.isNotEmpty()) {
+            apiCache?.write(
+                cacheScope,
+                KEY_HOME_SNAPSHOT,
+                HomeSnapshotDto.serializer(),
+                HomeSnapshotDto(r, n, lastUpcoming, libraries),
+            )
+        }
         val merged = HomeRowLogic.mergeContinueAndNextUp(r, if (mergeNextUp) n else emptyList())
         merged to if (mergeNextUp) emptyList() else n
     }

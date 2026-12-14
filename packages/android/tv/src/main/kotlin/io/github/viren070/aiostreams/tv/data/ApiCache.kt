@@ -81,6 +81,14 @@ class ApiCache(
         }
     }
 
+    fun remove(scopeKey: String, key: String) {
+        val fullKey = "$scopeKey|$key"
+        synchronized(memLock) { mem.remove(fullKey) }
+        ioScope.launch {
+            runCatching { fileFor(fullKey).delete() }
+        }
+    }
+
     fun evictMemory() {
         synchronized(memLock) { mem.clear() }
     }

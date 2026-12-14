@@ -150,14 +150,28 @@ class ItemDetailsView(
         if (pageItem.id == itemId) {
             pageItem = patched(pageItem)
             renderActionStates()
+            apiCache?.write(cacheScope, "item:$pageItemId", BaseItemDto.serializer(), pageItem)
         }
         if (primaryPlayable?.id == itemId) {
             primaryPlayable = patched(primaryPlayable!!)
             renderPrimaryPlayButton()
+            if (pageItem.type == "Series") {
+                apiCache?.write(cacheScope, "nextup:$pageItemId", BaseItemDto.serializer(), primaryPlayable!!)
+            }
         }
         val currentEpisodes = episodesAdapter.currentList
         if (currentEpisodes.any { it.id == itemId }) {
-            episodesAdapter.submitList(currentEpisodes.map { if (it.id == itemId) patched(it) else it })
+            val updated = currentEpisodes.map { if (it.id == itemId) patched(it) else it }
+            episodesAdapter.submitList(updated)
+            val sid = selectedSeasonId
+            if (sid != null) {
+                apiCache?.write(
+                    cacheScope,
+                    "eps:$pageItemId:$sid",
+                    BaseItemQueryResult.serializer(),
+                    BaseItemQueryResult(items = updated, totalRecordCount = updated.size),
+                )
+            }
         }
     }
 
@@ -295,6 +309,7 @@ class ItemDetailsView(
                         playedPercentage = if (nextPlayed) null else pageItem.userData?.playedPercentage,
                     )
                     pageItem = pageItem.copy(userData = updatedUserData)
+                    apiCache?.write(cacheScope, "item:$pageItemId", BaseItemDto.serializer(), pageItem)
                     if (pageItem.type == "Movie") {
                         primaryPlayable = pageItem
                         renderPrimaryPlayButton()
@@ -320,6 +335,7 @@ class ItemDetailsView(
                     pageItem = pageItem.copy(
                         userData = (pageItem.userData ?: UserItemDataDto()).copy(isFavorite = nextFav),
                     )
+                    apiCache?.write(cacheScope, "item:$pageItemId", BaseItemDto.serializer(), pageItem)
                     renderActionStates()
                     onWatchStateChanged(pageItem.id, null, nextFav)
                 } finally {
