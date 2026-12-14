@@ -42,12 +42,13 @@ class OledScreensaverOverlay(
         textSize = 42f
         typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
         gravity = Gravity.CENTER_HORIZONTAL
+        isSingleLine = true
     }
 
     private val titleView = TextView(context).apply {
         setTextColor(0x38FFFFFF)
         textSize = 14f
-        maxLines = 1
+        isSingleLine = true
         ellipsize = TextUtils.TruncateAt.END
         gravity = Gravity.CENTER_HORIZONTAL
     }
@@ -55,7 +56,14 @@ class OledScreensaverOverlay(
     private val contentBox = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        addView(clockView)
+        minimumWidth = dp(220)
+        addView(
+            clockView,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
         addView(
             titleView,
             LinearLayout.LayoutParams(
