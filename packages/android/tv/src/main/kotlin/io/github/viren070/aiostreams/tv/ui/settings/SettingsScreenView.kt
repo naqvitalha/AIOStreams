@@ -120,6 +120,15 @@ class SettingsScreenView(
             rebuildRows()
         }
         rows += Row.Action(
+            id = "auto_skip_intro",
+            title = "Auto-Skip Intro",
+            summary = "Automatically skip show intros when intro markers are available",
+            value = if (settings.autoSkipIntro) "On" else "Off",
+        ) {
+            settings.autoSkipIntro = !settings.autoSkipIntro
+            rebuildRows()
+        }
+        rows += Row.Action(
             id = "frame_rate",
             title = "Match Display Frame Rate",
             summary = "Switch HDMI refresh rate to match 24p/25p/30p video",
@@ -208,15 +217,6 @@ class SettingsScreenView(
             value = if (settings.filterTracksToPreferred) "On" else "Off",
         ) {
             settings.filterTracksToPreferred = !settings.filterTracksToPreferred
-            rebuildRows()
-        }
-        rows += Row.Action(
-            id = "auto_skip_intro",
-            title = "Auto-Skip Intro",
-            summary = "Automatically skip show intros when intro markers are available",
-            value = if (settings.autoSkipIntro) "On" else "Off",
-        ) {
-            settings.autoSkipIntro = !settings.autoSkipIntro
             rebuildRows()
         }
 
