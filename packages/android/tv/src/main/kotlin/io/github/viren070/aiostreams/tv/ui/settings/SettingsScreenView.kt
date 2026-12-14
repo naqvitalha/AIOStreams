@@ -123,11 +123,8 @@ class SettingsScreenView(
             id = "auto_skip_intro",
             title = "Auto-Skip Intro",
             summary = "Automatically skip show intros when intro markers are available",
-            value = if (settings.autoSkipIntro) "On" else "Off",
-        ) {
-            settings.autoSkipIntro = !settings.autoSkipIntro
-            rebuildRows()
-        }
+            value = autoSkipIntroLabel(settings.autoSkipIntroMode),
+        ) { pickAutoSkipIntro() }
         rows += Row.Action(
             id = "frame_rate",
             title = "Match Display Frame Rate",
@@ -335,6 +332,21 @@ class SettingsScreenView(
             settings.accentTheme = options[idx].first
             rebuildRows()
         }
+    }
+
+    private fun pickAutoSkipIntro() {
+        val options = TvSettingsStore.AUTO_SKIP_INTRO_MODES
+        val labels = options.map(::autoSkipIntroLabel)
+        showChoices("Auto-Skip Intro", labels, options.indexOf(settings.autoSkipIntroMode)) { idx ->
+            settings.autoSkipIntroMode = options[idx]
+            rebuildRows()
+        }
+    }
+
+    private fun autoSkipIntroLabel(mode: String): String = when (mode) {
+        TvSettingsStore.AUTO_SKIP_INTRO_ON -> "On"
+        TvSettingsStore.AUTO_SKIP_INTRO_FROM_EP2 -> "From Episode 2 onward"
+        else -> "Off"
     }
 
     private fun pickOledScreensaver() {

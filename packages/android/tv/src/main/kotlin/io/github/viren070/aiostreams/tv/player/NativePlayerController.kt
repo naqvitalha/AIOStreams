@@ -777,8 +777,12 @@ class NativePlayerController(
                 }
                 val activeSkip = PlayerLogic.activeSkipAt(updatedPrompts, nextPos)
                 val skipIsEndingOutro = activeSkip?.type.equals("Outro", ignoreCase = true) && cur.nextEpisode != null
+                val autoSkipIntro = TvSettingsStore.shouldAutoSkipIntro(
+                    app.settingsStore.autoSkipIntroMode,
+                    currentRequest?.item?.indexNumber,
+                )
                 val shouldAutoSkip = activeSkip != null &&
-                    (activeSkip.autoSkip || (app.settingsStore.autoSkipIntro && activeSkip.type.equals("Intro", ignoreCase = true)))
+                    (activeSkip.autoSkip || (autoSkipIntro && activeSkip.type.equals("Intro", ignoreCase = true)))
                 var nextAutoSkipNotice = cur.autoSkipNotice
                 var nextAutoSkipNoticeId = cur.autoSkipNoticeId
                 if (cur.started && activeSkip != null && shouldAutoSkip && !skipIsEndingOutro && activeSkip.startMs !in autoSkippedStarts) {

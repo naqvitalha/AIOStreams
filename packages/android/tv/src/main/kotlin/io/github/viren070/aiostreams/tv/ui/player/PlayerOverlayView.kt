@@ -434,7 +434,10 @@ class PlayerOverlayView(
         }
 
         // Skip Intro / Recap / Credits pill (guarded text update -> zero relayout churn)
-        val autoSkipIntro = (context.applicationContext as TvApp).settingsStore.autoSkipIntro
+        val autoSkipIntro = TvSettingsStore.shouldAutoSkipIntro(
+            (context.applicationContext as TvApp).settingsStore.autoSkipIntroMode,
+            controller.currentLaunch?.item?.indexNumber,
+        )
         val skip = state.activeSkip?.takeIf {
             !it.autoSkip &&
                 !(autoSkipIntro && it.type.equals("Intro", ignoreCase = true)) &&

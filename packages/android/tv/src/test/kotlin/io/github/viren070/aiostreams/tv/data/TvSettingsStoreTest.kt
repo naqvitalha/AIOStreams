@@ -67,6 +67,15 @@ class TvSettingsStoreTest {
         store.passthroughCodecs = store.passthroughCodecs - "dts-hd"
         assertFalse("dts-hd" in store.passthroughCodecs)
         assertTrue("ac3" in store.passthroughCodecs)
+
+        // Auto-skip intro modes: Off, On, From Episode 2 onward.
+        assertFalse(TvSettingsStore.shouldAutoSkipIntro(TvSettingsStore.AUTO_SKIP_INTRO_OFF, 2))
+        assertTrue(TvSettingsStore.shouldAutoSkipIntro(TvSettingsStore.AUTO_SKIP_INTRO_ON, 1))
+        assertTrue(TvSettingsStore.shouldAutoSkipIntro(TvSettingsStore.AUTO_SKIP_INTRO_ON, null))
+        assertFalse(TvSettingsStore.shouldAutoSkipIntro(TvSettingsStore.AUTO_SKIP_INTRO_FROM_EP2, 1))
+        assertFalse(TvSettingsStore.shouldAutoSkipIntro(TvSettingsStore.AUTO_SKIP_INTRO_FROM_EP2, null))
+        assertTrue(TvSettingsStore.shouldAutoSkipIntro(TvSettingsStore.AUTO_SKIP_INTRO_FROM_EP2, 2))
+        assertTrue(TvSettingsStore.shouldAutoSkipIntro(TvSettingsStore.AUTO_SKIP_INTRO_FROM_EP2, 10))
     }
 
     private class InMemoryPrefs : SharedPreferences {

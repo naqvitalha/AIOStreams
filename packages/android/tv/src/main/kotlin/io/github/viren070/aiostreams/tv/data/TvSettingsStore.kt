@@ -115,9 +115,18 @@ class TvSettingsStore internal constructor(
         get() = prefs.getBoolean(KEY_FILTER_TRACKS, true)
         set(value) = prefs.edit().putBoolean(KEY_FILTER_TRACKS, value).apply()
 
-    var autoSkipIntro: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_SKIP_INTRO, false)
-        set(value) = prefs.edit().putBoolean(KEY_AUTO_SKIP_INTRO, value).apply()
+    /** `off`, `on`, or `from_ep2`. */
+    var autoSkipIntroMode: String
+        get() {
+            val raw = prefs.getString(KEY_AUTO_SKIP_INTRO_MODE, null)
+            if (raw != null && raw in AUTO_SKIP_INTRO_MODES) return raw
+            return if (prefs.getBoolean(KEY_AUTO_SKIP_INTRO, false)) AUTO_SKIP_INTRO_ON else AUTO_SKIP_INTRO_OFF
+        }
+        set(value) {
+            if (value in AUTO_SKIP_INTRO_MODES) {
+                prefs.edit().putString(KEY_AUTO_SKIP_INTRO_MODE, value).apply()
+            }
+        }
 
     fun effectiveAudioLanguages(syncedPrefs: Map<String, String>): List<String> {
         if (audioLanguage.isNotBlank()) return listOf(audioLanguage)
@@ -173,6 +182,18 @@ class TvSettingsStore internal constructor(
         private const val KEY_SUBTITLE_MODE = "subtitle_mode"
         private const val KEY_FILTER_TRACKS = "filter_tracks_preferred"
         private const val KEY_AUTO_SKIP_INTRO = "auto_skip_intro"
+        private const val KEY_AUTO_SKIP_INTRO_MODE = "auto_skip_intro_mode"
+
+        const val AUTO_SKIP_INTRO_OFF = "off"
+        const val AUTO_SKIP_INTRO_ON = "on"
+        const val AUTO_SKIP_INTRO_FROM_EP2 = "from_ep2"
+        val AUTO_SKIP_INTRO_MODES = listOf(AUTO_SKIP_INTRO_OFF, AUTO_SKIP_INTRO_ON, AUTO_SKIP_INTRO_FROM_EP2)
+
+        fun shouldAutoSkipIntro(mode: String, episodeNumber: Int?): Boolean = when (mode) {
+            AUTO_SKIP_INTRO_ON -> true
+            AUTO_SKIP_INTRO_FROM_EP2 -> (episodeNumber ?: 0) >= 2
+            else -> false
+        }
 
         const val PASSTHROUGH_AUTO = "auto"
         const val PASSTHROUGH_ALWAYS = "always"
