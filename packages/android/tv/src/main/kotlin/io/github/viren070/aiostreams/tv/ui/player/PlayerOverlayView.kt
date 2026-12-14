@@ -466,7 +466,13 @@ class PlayerOverlayView(
 
         if (state.paused && !prev.paused) {
             showControls(requestFocus = true)
-        } else if ((!state.paused && prev.paused) || (state.started && !prev.started)) {
+        } else if (state.started && !prev.started) {
+            if (!state.paused && !scrubbing && activeDialog == null && state.error == null) {
+                hideControls()
+            } else {
+                scheduleAutoHide()
+            }
+        } else if (!state.paused && prev.paused) {
             scheduleAutoHide()
         }
     }
