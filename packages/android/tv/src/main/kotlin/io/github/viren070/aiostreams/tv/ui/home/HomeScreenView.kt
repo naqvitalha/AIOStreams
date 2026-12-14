@@ -580,6 +580,7 @@ class HomeScreenView(
             context = context,
             title = item.displayTitle,
             items = labels,
+            anchor = binding.root.findFocus(),
             onDismiss = { activeDialog = null },
             onPick = { which -> actions[which].second() },
         )

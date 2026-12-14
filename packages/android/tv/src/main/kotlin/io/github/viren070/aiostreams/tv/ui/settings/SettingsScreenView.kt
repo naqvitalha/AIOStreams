@@ -479,6 +479,7 @@ class SettingsScreenView(
             title = title,
             items = labels,
             selectedIndex = currentIdx,
+            anchor = binding.root.findFocus(),
             onDismiss = { activeDialog = null },
             onPick = onPick,
         )

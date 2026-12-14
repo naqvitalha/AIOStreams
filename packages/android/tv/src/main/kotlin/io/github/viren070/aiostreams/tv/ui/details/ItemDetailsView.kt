@@ -342,6 +342,15 @@ class ItemDetailsView(
                 }
             }
 
+            // Launch series/collection data immediately (reads cached NextUp/Seasons/Episodes on frame 1
+            // instead of waiting for client.itemDetails to finish its network round-trip first).
+            val earlyType = pageItem.type
+            val sectionJob = when (earlyType) {
+                "Series" -> screenScope.launch { loadSeriesData() }
+                "BoxSet" -> screenScope.launch { loadCollectionItems() }
+                else -> null
+            }
+
             // Phase 2: Refresh full item + sections from network in background.
             val full = suspendRunCatching { client.itemDetails(userId, pageItemId) }.getOrNull()
             if (full != null) {
@@ -349,10 +358,12 @@ class ItemDetailsView(
                 applyFullItem(full)
             }
 
-            when (pageItem.type) {
-                "Series" -> loadSeriesData()
-                "BoxSet" -> loadCollectionItems()
-                else -> Unit
+            if (sectionJob == null) {
+                when (pageItem.type) {
+                    "Series" -> loadSeriesData()
+                    "BoxSet" -> loadCollectionItems()
+                    else -> Unit
+                }
             }
 
             if (pageItem.type != "BoxSet") {
@@ -398,6 +409,7 @@ class ItemDetailsView(
             binding.seasonsSection.visibility = View.VISIBLE
             seasonsAdapter.submitList(cachedSeasons)
             val initialSeason = cachedSeasons.firstOrNull { it.id == selectedSeasonId }
+                ?: cachedNextUp?.seasonId?.let { sid -> cachedSeasons.firstOrNull { it.id == sid } }
                 ?: targetEpisode?.parentIndexNumber?.let { idx -> cachedSeasons.firstOrNull { it.indexNumber == idx } }
                 ?: DetailsLogic.openingSeason(cachedSeasons)
                 ?: cachedSeasons.first()

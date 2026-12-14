@@ -8,11 +8,17 @@ import android.text.format.DateFormat
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import androidx.core.view.isVisible
+import coil3.load
+import coil3.request.crossfade
+import coil3.size.Scale
 import io.github.viren070.aiostreams.playback.Fit
 import io.github.viren070.aiostreams.tv.R
 import io.github.viren070.aiostreams.tv.TvApp
+import io.github.viren070.aiostreams.tv.api.ArtworkUrls
 import io.github.viren070.aiostreams.tv.api.BaseItemDto
 import io.github.viren070.aiostreams.tv.data.PlayerLogic
 import io.github.viren070.aiostreams.tv.data.TvSettingsStore
@@ -117,6 +123,8 @@ class PlayerOverlayView(
         }
         // Show Episodes immediately on TV episodes so the bottom bar doesn't jump 1s later.
         binding.playerBtnEpisodes.isVisible = controller.currentLaunch?.item?.type == "Episode"
+        binding.playerUpNextThumb.outlineProvider = ViewOutlineProvider.BACKGROUND
+        binding.playerUpNextThumb.clipToOutline = true
         binding.playerBtnSkip.setOnClickListener {
             controller.skipActiveSegment()
             binding.playerBtnSkip.isVisible = false
@@ -371,7 +379,7 @@ class PlayerOverlayView(
                 Fit.CROP -> "Crop"
                 Fit.STRETCH -> "Stretch"
             }
-            binding.playerBtnSpeedFit.text = "$speedLabel · $fitLabel"
+            binding.playerBtnSpeedFit.contentDescription = "Speed $speedLabel, $fitLabel"
         }
         val showEpisodes = state.seasonEpisodes.size > 1 ||
             (controller.currentLaunch?.item?.type == "Episode" && state.seasonEpisodes.isEmpty())
@@ -617,7 +625,29 @@ class PlayerOverlayView(
         upNextShowingForId = targetNext.id
         binding.playerBtnSkip.isVisible = false
         binding.playerUpNextBox.isVisible = true
-        binding.playerUpNextTitle.text = targetNext.episodeSubtitle ?: targetNext.displayTitle
+        val s = targetNext.parentIndexNumber
+        val e = targetNext.indexNumber
+        val epCode = when {
+            s != null && e != null -> "S%02d · E%02d".format(s, e)
+            e != null -> "Episode $e"
+            else -> null
+        }
+        binding.playerUpNextEpCode.isVisible = !epCode.isNullOrBlank()
+        if (!epCode.isNullOrBlank()) binding.playerUpNextEpCode.text = epCode
+        binding.playerUpNextTitle.text = targetNext.name.takeIf { it.isNotBlank() }
+            ?: targetNext.episodeSubtitle
+            ?: targetNext.displayTitle
+        val client = controller.currentLaunch?.client
+        val thumbUrl = client?.let { ArtworkUrls.landscape(it, targetNext, maxWidth = 320) }
+        if (thumbUrl != null) {
+            binding.playerUpNextThumb.load(thumbUrl) {
+                size(256, 144)
+                scale(Scale.FILL)
+                crossfade(120)
+            }
+        } else {
+            binding.playerUpNextThumb.setImageDrawable(null)
+        }
 
         val countdownSec = synced["nextCountdown"]?.toIntOrNull()?.coerceIn(5, 30) ?: 15
         upNextJob?.cancel()
@@ -681,7 +711,7 @@ class PlayerOverlayView(
         if (hiddenCount > 0) {
             items += "Show all languages (${allTracks.size})" to { openAudioDialog(showAll = true) }
         }
-        showListDialog("Audio Track", items.map { it.first }, selectedIdx) { which ->
+        showListDialog("Audio Track", items.map { it.first }, selectedIdx, anchor = binding.playerBtnAudio) { which ->
             items[which].second()
         }
     }
@@ -741,7 +771,7 @@ class PlayerOverlayView(
             val mark = if (lastState.subtitleScale == scale) " · Active" else ""
             items += "Size: $name$mark" to { controller.setSubtitleScale(scale) }
         }
-        showListDialog("Subtitles", items.map { it.first }, selectedIdx) { which ->
+        showListDialog("Subtitles", items.map { it.first }, selectedIdx, anchor = binding.playerBtnSubs) { which ->
             items[which].second()
         }
     }
@@ -749,7 +779,7 @@ class PlayerOverlayView(
     private fun openChaptersDialog() {
         val chapters = lastState.chapters
         if (chapters.isEmpty()) {
-            showListDialog("Chapters", listOf("No chapters available"), -1) {}
+            showListDialog("Chapters", listOf("No chapters available"), -1, anchor = binding.playerBtnChapters) {}
             return
         }
         val curMs = lastState.positionMs
@@ -760,7 +790,7 @@ class PlayerOverlayView(
             "$time  ·  $title"
         }
         val thumbs = chapters.map { ch -> seekPreview.cachedChapterThumbnail(ch.startMs.toLong()) }
-        showListDialog("Chapters", labels, currentIdx, thumbnails = thumbs) { which ->
+        showListDialog("Chapters", labels, currentIdx, thumbnails = thumbs, anchor = binding.playerBtnChapters) { which ->
             controller.seekTo(chapters[which].startMs.toLong())
         }
     }
@@ -768,11 +798,13 @@ class PlayerOverlayView(
     private fun openEpisodesDialog() {
         val eps = lastState.seasonEpisodes
         if (eps.isEmpty()) return
-        val currentId = controller.currentLaunch?.item?.id
-        val binge = controller.currentLaunch?.source?.aiostreams?.bingeGroup
+        val launch = controller.currentLaunch
+        val currentId = launch?.item?.id
+        val binge = launch?.source?.aiostreams?.bingeGroup
         val currentIdx = eps.indexOfFirst { it.id == currentId }
         val labels = eps.map { ep -> ep.episodeSubtitle ?: ep.displayTitle }
-        showListDialog("Episodes", labels, currentIdx) { which ->
+        val thumbUrls = launch?.client?.let { c -> eps.map { ep -> ArtworkUrls.landscape(c, ep, maxWidth = 240) } }
+        showListDialog("Episodes", labels, currentIdx, imageUrls = thumbUrls, anchor = binding.playerBtnEpisodes) { which ->
             val picked = eps[which]
             if (picked.id != currentId) {
                 cancelUpNext(dismissed = true)
@@ -797,7 +829,7 @@ class PlayerOverlayView(
             val mark = if (lastState.fit == fit) " · Active" else ""
             items += "Video: $name$mark" to { controller.setFit(fit) }
         }
-        showListDialog("Speed & Aspect Fit", items.map { it.first }, selectedIdx) { which ->
+        showListDialog("Speed & Aspect Fit", items.map { it.first }, selectedIdx, anchor = binding.playerBtnSpeedFit) { which ->
             items[which].second()
         }
     }
@@ -807,6 +839,8 @@ class PlayerOverlayView(
         labels: List<String>,
         selectedIdx: Int = -1,
         thumbnails: List<Bitmap?>? = null,
+        imageUrls: List<String?>? = null,
+        anchor: View? = null,
         onSelect: (Int) -> Unit,
     ) {
         autoHideJob?.cancel()
@@ -817,6 +851,8 @@ class PlayerOverlayView(
             items = labels,
             selectedIndex = selectedIdx,
             thumbnails = thumbnails,
+            imageUrls = imageUrls,
+            anchor = anchor,
             onDismiss = {
                 activeDialog = null
                 scheduleAutoHide()

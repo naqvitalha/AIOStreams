@@ -396,6 +396,7 @@ class DiscoverScreenView(
             title = title,
             items = clean,
             selectedIndex = selected,
+            anchor = binding.root.findFocus(),
             onDismiss = { activeDialog = null },
             onPick = onSelect,
         )

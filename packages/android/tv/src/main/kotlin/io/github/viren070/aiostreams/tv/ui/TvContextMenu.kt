@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.Window
@@ -14,6 +15,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import coil3.load
+import coil3.request.crossfade
+import coil3.size.Scale
 import io.github.viren070.aiostreams.tv.R
 
 /**
@@ -29,6 +33,8 @@ object TvContextMenu {
         items: List<String>,
         selectedIndex: Int = -1,
         thumbnails: List<Bitmap?>? = null,
+        imageUrls: List<String?>? = null,
+        anchor: View? = null,
         onDismiss: () -> Unit = {},
         onPick: (Int) -> Unit,
     ): Dialog {
@@ -58,12 +64,13 @@ object TvContextMenu {
         val listBox = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
-        var initialFocus: android.view.View? = null
-        val hasThumbs = thumbnails != null
+        var initialFocus: View? = null
+        val hasThumbs = thumbnails != null || imageUrls != null
         items.forEachIndexed { index, label ->
             val selected = index == selectedIndex
             val thumb = thumbnails?.getOrNull(index)
-            val rowView: android.view.View = if (hasThumbs) {
+            val thumbUrl = imageUrls?.getOrNull(index)
+            val rowView: View = if (hasThumbs) {
                 LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -81,7 +88,14 @@ object TvContextMenu {
                         scaleType = ImageView.ScaleType.CENTER_CROP
                         outlineProvider = ViewOutlineProvider.BACKGROUND
                         clipToOutline = true
-                        if (thumb != null) setImageBitmap(thumb)
+                        when {
+                            thumb != null -> setImageBitmap(thumb)
+                            !thumbUrl.isNullOrBlank() -> load(thumbUrl) {
+                                size(160, 90)
+                                scale(Scale.FILL)
+                                crossfade(100)
+                            }
+                        }
                         layoutParams = LinearLayout.LayoutParams(dp(72), dp(40)).apply {
                             marginEnd = dp(10)
                         }
@@ -153,18 +167,68 @@ object TvContextMenu {
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             setDimAmount(0.28f)
-            setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
-            val maxH = (context.resources.displayMetrics.heightPixels * 0.84f).toInt()
-            setLayout(dp(340), WindowManager.LayoutParams.WRAP_CONTENT)
-            attributes = attributes.apply {
-                x = dp(28)
-            }
+            val dm = context.resources.displayMetrics
+            val screenW = dm.widthPixels
+            val screenH = dm.heightPixels
+            val panelW = dp(340)
+            val margin = dp(24)
+            val maxH = (screenH * 0.80f).toInt()
+            setLayout(panelW, WindowManager.LayoutParams.WRAP_CONTENT)
             scroll.layoutParams = scroll.layoutParams.apply {
                 height = ViewGroup.LayoutParams.WRAP_CONTENT
             }
-            root.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
-                if (bottom - top > maxH) {
-                    setLayout(dp(340), maxH)
+
+            val validAnchor = anchor?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 }
+            if (validAnchor != null) {
+                val loc = IntArray(2)
+                validAnchor.getLocationInWindow(loc)
+                val anchorX = loc[0]
+                val anchorY = loc[1]
+                val anchorW = validAnchor.width
+                val anchorH = validAnchor.height
+                val isBottomBar = anchorY > (screenH * 0.72f)
+                setGravity(Gravity.TOP or Gravity.START)
+
+                fun positionForHeight(measuredH: Int) {
+                    val h = measuredH.coerceAtMost(maxH)
+                    val targetX = if (isBottomBar) {
+                        (anchorX + anchorW / 2 - panelW / 2).coerceIn(margin, (screenW - panelW - margin).coerceAtLeast(margin))
+                    } else {
+                        val rightSpot = anchorX + anchorW + dp(12)
+                        if (rightSpot + panelW + margin <= screenW) {
+                            rightSpot
+                        } else {
+                            (anchorX - panelW - dp(12)).coerceIn(margin, (screenW - panelW - margin).coerceAtLeast(margin))
+                        }
+                    }
+                    val targetY = if (isBottomBar) {
+                        (anchorY - h - dp(12)).coerceIn(margin, (screenH - h - margin).coerceAtLeast(margin))
+                    } else {
+                        anchorY.coerceIn(margin, (screenH - h - margin).coerceAtLeast(margin))
+                    }
+                    val lp = attributes
+                    if (lp.x != targetX || lp.y != targetY) {
+                        lp.x = targetX
+                        lp.y = targetY
+                        attributes = lp
+                    }
+                }
+
+                positionForHeight(dp(260))
+                root.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+                    val h = bottom - top
+                    if (h > maxH) setLayout(panelW, maxH)
+                    positionForHeight(h)
+                }
+            } else {
+                setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
+                attributes = attributes.apply {
+                    x = dp(28)
+                }
+                root.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+                    if (bottom - top > maxH) {
+                        setLayout(panelW, maxH)
+                    }
                 }
             }
         }
