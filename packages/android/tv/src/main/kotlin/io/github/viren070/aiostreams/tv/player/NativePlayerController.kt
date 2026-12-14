@@ -100,6 +100,7 @@ data class NativePlaybackState(
     val paused: Boolean = false,
     val buffering: Boolean = false,
     val started: Boolean = false,
+    val videoReady: Boolean = false,
     val speed: Double = 1.0,
     val fit: Fit = Fit.FIT,
     val subtitleScale: Double = 1.0,
@@ -867,6 +868,7 @@ class NativePlayerController(
                     val wasStarted = _uiState.value.started
                     _uiState.value = _uiState.value.copy(
                         started = true,
+                        videoReady = true,
                         buffering = false,
                         error = null,
                         failoverMessage = null,
@@ -882,6 +884,9 @@ class NativePlayerController(
 
         override fun onVideo(width: Int?, height: Int?, frameRate: Double?) = runOnMain {
             if (loadGen.get() != gen || !isActive) return@runOnMain
+            if (!_uiState.value.videoReady) {
+                _uiState.value = _uiState.value.copy(videoReady = true)
+            }
             if (frameRate != null && frameRate > 0.0) {
                 frameRates.match(frameRate)
             }
