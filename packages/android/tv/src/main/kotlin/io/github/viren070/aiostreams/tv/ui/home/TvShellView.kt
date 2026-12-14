@@ -89,6 +89,7 @@ class TvShellView(
 
     private var activePicker: StreamPickerView? = null
     private var pickerReturnFocus: WeakReference<View>? = null
+    private var railReturnFocus: WeakReference<View>? = null
     private var autoPlayJob: Job? = null
     private var openItemJob: Job? = null
 
@@ -202,8 +203,16 @@ class TvShellView(
             val pos = parentRv.getChildAdapterPosition(focused)
             if (pos != RecyclerView.NO_POSITION) {
                 when (val lm = parentRv.layoutManager) {
-                    is GridLayoutManager -> if (pos % lm.spanCount > 0) return false
-                    is LinearLayoutManager -> if (lm.orientation == RecyclerView.HORIZONTAL && pos > 0) return false
+                    is GridLayoutManager -> {
+                        if (pos % lm.spanCount > 0) return false
+                        openRail()
+                        return true
+                    }
+                    is LinearLayoutManager -> if (lm.orientation == RecyclerView.HORIZONTAL) {
+                        if (pos > 0) return false
+                        openRail()
+                        return true
+                    }
                 }
             }
         }
@@ -216,6 +225,10 @@ class TvShellView(
     }
 
     fun openRail(): Boolean {
+        val currentContentFocus = binding.shellContent.findFocus()
+        if (currentContentFocus != null) {
+            railReturnFocus = WeakReference(currentContentFocus)
+        }
         binding.navRail.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         setRailExpanded(true)
         return activeNavView().requestFocus()
@@ -553,6 +566,7 @@ class TvShellView(
             focusActiveTabContent()
             return
         }
+        railReturnFocus = null
         activeTab = tab
         binding.navHome.isSelected = tab == NavTab.HOME
         binding.navSearch.isSelected = tab == NavTab.SEARCH
@@ -646,6 +660,9 @@ class TvShellView(
 
     private fun focusActiveTabContent(): Boolean {
         setRailExpanded(false)
+        val saved = railReturnFocus?.get()?.takeIf { it.isAttachedToWindow && it.isShown }
+        railReturnFocus = null
+        if (saved != null && saved.requestFocus()) return true
         return when (val cur = secondaryScreen) {
             is SearchScreenView -> cur.focusDefault()
             is DiscoverScreenView -> cur.focusDefault()
