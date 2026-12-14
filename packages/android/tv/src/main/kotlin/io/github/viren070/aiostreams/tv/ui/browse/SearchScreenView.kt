@@ -1,11 +1,13 @@
 package io.github.viren070.aiostreams.tv.ui.browse
 
+import android.content.Context
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
@@ -47,6 +49,9 @@ class SearchScreenView(
     private var selectedType = MediaTypeFilter.ALL
     private var searchJob: Job? = null
     private var suppressWatcher = false
+    private var lastQueryKey: String? = null
+    private var lastCompletedKey: String? = null
+    private var focusResultsOnFinish = false
 
     private val resultsAdapter = PosterGridAdapter(client, onClick = { item ->
         val q = binding.searchInput.text?.toString()?.trim().orEmpty()
@@ -92,12 +97,30 @@ class SearchScreenView(
         binding.searchTypeShows.setOnClickListener { selectType(MediaTypeFilter.SHOWS) }
         updateTypeButtons()
 
-        binding.searchInput.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+        binding.searchInput.setOnEditorActionListener { v, actionId, _ ->
+            val submit = actionId == EditorInfo.IME_ACTION_SEARCH ||
+                actionId == EditorInfo.IME_ACTION_DONE ||
+                actionId == EditorInfo.IME_ACTION_NEXT ||
+                actionId == EditorInfo.IME_ACTION_GO
+            if (submit) {
+                // Close Fire TV's full-screen keyboard immediately instead of waiting on network.
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(v.windowToken, 0)
                 val q = binding.searchInput.text?.toString()?.trim().orEmpty()
                 if (q.length >= 2) {
                     renderRecent(recentStore.add(q))
-                    runSearch(q, immediate = true)
+                    val key = "$q|${selectedType.apiParam}"
+                    if (lastCompletedKey == key && resultsAdapter.currentList.isNotEmpty()) {
+                        focusFirstResult()
+                    } else if (lastQueryKey == key && searchJob?.isActive == true) {
+                        focusResultsOnFinish = true
+                        binding.searchTypeAll.requestFocus()
+                    } else {
+                        binding.searchTypeAll.requestFocus()
+                        runSearch(q, immediate = true)
+                    }
+                } else {
+                    binding.searchTypeAll.requestFocus()
                 }
                 true
             } else {
@@ -217,7 +240,17 @@ class SearchScreenView(
         binding.searchTypeShows.isSelected = selectedType == MediaTypeFilter.SHOWS
     }
 
+    private fun focusFirstResult() {
+        binding.searchResultsGrid.post {
+            binding.searchResultsGrid.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                ?: binding.searchTypeAll.requestFocus()
+        }
+    }
+
     private fun runSearch(query: String, immediate: Boolean) {
+        val key = "$query|${selectedType.apiParam}"
+        lastQueryKey = key
+        focusResultsOnFinish = immediate
         searchJob?.cancel()
         searchJob = screenScope.launch {
             if (!immediate) delay(350L)
@@ -229,23 +262,25 @@ class SearchScreenView(
             }
             binding.searchLoading.isVisible = false
             res.onSuccess { qr ->
+                lastCompletedKey = key
+                val shouldFocus = focusResultsOnFinish
+                focusResultsOnFinish = false
                 resultsAdapter.submitList(qr.items) {
-                    if (immediate && qr.items.isNotEmpty()) {
-                        binding.searchResultsGrid.post {
-                            binding.searchResultsGrid.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                        }
+                    if (shouldFocus && qr.items.isNotEmpty()) {
+                        focusFirstResult()
                     }
                 }
                 if (qr.items.isEmpty()) {
                     binding.searchStatus.text = ""
                     binding.searchEmpty.isVisible = true
                     binding.searchEmpty.text = "No results for \"$query\"."
-                    if (immediate) focusDefault()
+                    if (shouldFocus) focusDefault()
                 } else {
                     binding.searchStatus.text = "${qr.items.size} results"
                     binding.searchEmpty.isVisible = false
                 }
             }.onFailure { err ->
+                focusResultsOnFinish = false
                 binding.searchStatus.text = ""
                 binding.searchEmpty.isVisible = true
                 binding.searchEmpty.text = "Search failed: ${err.message ?: "Network error"}"
