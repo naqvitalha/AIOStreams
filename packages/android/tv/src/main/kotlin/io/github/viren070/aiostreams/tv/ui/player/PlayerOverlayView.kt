@@ -150,7 +150,8 @@ class PlayerOverlayView(
         overlayScope.launch {
             controller.uiState.collect(::render)
         }
-        showControls(requestFocus = true)
+        // Keep HUD hidden during initial load so HDR/Dolby Vision mode switching never flashes bright controls.
+        hideControls()
     }
 
     /** Intercepts Fire TV remote keys cleanly (both DOWN and UP for handled media keys). */
@@ -467,7 +468,7 @@ class PlayerOverlayView(
         if (state.paused && !prev.paused) {
             showControls(requestFocus = true)
         } else if (state.started && !prev.started) {
-            if (!state.paused && !scrubbing && activeDialog == null && state.error == null) {
+            if (!state.paused && !scrubbing && activeDialog == null) {
                 hideControls()
             } else {
                 scheduleAutoHide()
