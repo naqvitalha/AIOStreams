@@ -47,7 +47,6 @@
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="14dp"
             android:gravity="end"
             android:orientation="vertical">
 
@@ -67,17 +66,6 @@
                 android:textSize="12sp"
                 android:visibility="gone" />
         </LinearLayout>
-
-        <TextView
-            android:id="@+id/player_engine_badge"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@drawable/bg_poster_surface"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="6dp"
-            android:textColor="@color/tv_text_secondary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
     </LinearLayout>
 
     <!-- Floating quick-skip indicator (+10s / +20s / -10s) on short Left/Right taps -->

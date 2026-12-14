@@ -18,6 +18,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.random.Random
 
 /**
@@ -32,6 +35,7 @@ class OledScreensaverOverlay(
     private val density = context.resources.displayMetrics.density
     private fun dp(v: Int) = (v * density).toInt()
     private val is24Hour = DateFormat.is24HourFormat(context)
+    private val dateFmt = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
 
     private val clockView = TextView(context).apply {
         setTextColor(0x55FFFFFF)
@@ -80,12 +84,10 @@ class OledScreensaverOverlay(
     private var returnFocus: WeakReference<View>? = null
     val isShowing: Boolean get() = root.visibility == View.VISIBLE
 
-    fun show(subtitle: String, currentFocus: View? = null) {
+    fun show(currentFocus: View? = null) {
         if (currentFocus != null && currentFocus !== root) {
             returnFocus = WeakReference(currentFocus)
         }
-        titleView.text = subtitle
-        titleView.visibility = if (subtitle.isNotBlank()) View.VISIBLE else View.GONE
         updateClock()
         root.bringToFront()
         root.visibility = View.VISIBLE
@@ -116,7 +118,9 @@ class OledScreensaverOverlay(
     }
 
     private fun updateClock() {
-        clockView.text = PlayerLogic.formatCurrentClock(System.currentTimeMillis(), is24Hour)
+        val now = System.currentTimeMillis()
+        clockView.text = PlayerLogic.formatCurrentClock(now, is24Hour)
+        titleView.text = dateFmt.format(Date(now))
     }
 
     private fun positionRandomly(animate: Boolean) {

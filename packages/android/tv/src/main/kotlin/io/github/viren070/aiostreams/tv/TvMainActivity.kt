@@ -209,13 +209,7 @@ class TvMainActivity : ComponentActivity() {
         screensaverJob = uiScope.launch {
             delay(delaySec * 1000L)
             if (!lastPlaybackActivelyPlaying && (application as TvApp).settingsStore.oledScreensaverSec > 0) {
-                val st = playerController.uiState.value
-                val label = if (st.active) {
-                    if (st.title.isNotBlank()) "Paused  ·  ${st.title}" else "Paused"
-                } else {
-                    "AIOStreams Native"
-                }
-                oledScreensaver.show(label, currentFocus)
+                oledScreensaver.show(currentFocus)
             }
         }
     }

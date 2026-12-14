@@ -360,9 +360,7 @@ class PlayerOverlayView(
         }
         if (state.engineName != lastRenderedEngine) {
             lastRenderedEngine = state.engineName
-            val engLabel = if (state.engineName == NativePlaybackState.ENGINE_MPV) "mpv" else "ExoPlayer"
             val altLabel = if (state.engineName == NativePlaybackState.ENGINE_MPV) "ExoPlayer" else "mpv"
-            binding.playerEngineBadge.text = engLabel
             binding.playerErrSwitchEngine.text = "Try $altLabel"
         }
 
