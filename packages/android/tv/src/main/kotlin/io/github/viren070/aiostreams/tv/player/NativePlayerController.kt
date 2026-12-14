@@ -114,6 +114,8 @@ data class NativePlaybackState(
     val segments: List<MediaSegmentDto> = emptyList(),
     val skipPrompts: List<SkipPrompt> = emptyList(),
     val activeSkip: SkipPrompt? = null,
+    val autoSkipNotice: String? = null,
+    val autoSkipNoticeId: Long = 0L,
     val seasonEpisodes: List<BaseItemDto> = emptyList(),
     val nextEpisode: BaseItemDto? = null,
 ) {
@@ -775,9 +777,20 @@ class NativePlayerController(
                 }
                 val activeSkip = PlayerLogic.activeSkipAt(updatedPrompts, nextPos)
                 val skipIsEndingOutro = activeSkip?.type.equals("Outro", ignoreCase = true) && cur.nextEpisode != null
-                if (cur.started && activeSkip != null && activeSkip.autoSkip && !skipIsEndingOutro && activeSkip.startMs !in autoSkippedStarts) {
+                val shouldAutoSkip = activeSkip != null &&
+                    (activeSkip.autoSkip || (app.settingsStore.autoSkipIntro && activeSkip.type.equals("Intro", ignoreCase = true)))
+                var nextAutoSkipNotice = cur.autoSkipNotice
+                var nextAutoSkipNoticeId = cur.autoSkipNoticeId
+                if (cur.started && activeSkip != null && shouldAutoSkip && !skipIsEndingOutro && activeSkip.startMs !in autoSkippedStarts) {
                     autoSkippedStarts += activeSkip.startMs
                     seekTo(activeSkip.endMs, snapMs = SKIP_SNAP_MS)
+                    nextAutoSkipNotice = when (activeSkip.type.lowercase()) {
+                        "intro" -> "Skipping intro"
+                        "recap" -> "Skipping recap"
+                        "outro" -> "Skipping credits"
+                        else -> "Skipping ${activeSkip.type.lowercase()}"
+                    }
+                    nextAutoSkipNoticeId = cur.autoSkipNoticeId + 1L
                 }
                 // Smart next-episode stream prefetch: warm streams 2 min before end or at Credits start.
                 val nextEp = cur.nextEpisode
@@ -800,6 +813,8 @@ class NativePlayerController(
                     activeSubtitleId = nextSub,
                     skipPrompts = updatedPrompts,
                     activeSkip = activeSkip,
+                    autoSkipNotice = nextAutoSkipNotice,
+                    autoSkipNoticeId = nextAutoSkipNoticeId,
                     error = if (!nextBuffering && cur.started) null else cur.error,
                     failoverMessage = if (cur.started && !nextBuffering) null else cur.failoverMessage,
                 )

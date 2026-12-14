@@ -38,7 +38,7 @@ class HomeRowsAdapter(
     private val onLoadMore: (HomeRow) -> Unit,
     private val onItemFocused: (rowId: String, item: BaseItemDto) -> Unit,
     private val onItemClicked: (item: BaseItemDto) -> Unit,
-    private val onItemMenu: (rowId: String, item: BaseItemDto) -> Unit,
+    private val onItemMenu: (rowId: String, item: BaseItemDto, anchor: View) -> Unit,
 ) : ListAdapter<HomeRow, HomeRowsAdapter.RowHolder>(RowDiff) {
 
     /** Shared across all horizontal rows so vertical scrolling reuses cards without inflation. */
@@ -98,7 +98,7 @@ class HomeRowsAdapter(
         private val onLoadMore: (HomeRow) -> Unit,
         private val onItemFocused: (rowId: String, item: BaseItemDto) -> Unit,
         private val onItemClicked: (item: BaseItemDto) -> Unit,
-        private val onItemMenu: (rowId: String, item: BaseItemDto) -> Unit,
+        private val onItemMenu: (rowId: String, item: BaseItemDto, anchor: View) -> Unit,
     ) : RecyclerView.ViewHolder(binding.root) {
 
         private var boundRow: HomeRow? = null
@@ -114,9 +114,9 @@ class HomeRowsAdapter(
                 }
             },
             onClicked = onItemClicked,
-            onMenu = { item ->
+            onMenu = { item, anchor ->
                 val row = boundRow ?: return@HomeCardsAdapter
-                onItemMenu(row.id, item)
+                onItemMenu(row.id, item, anchor)
             },
         )
 
@@ -159,7 +159,7 @@ private class HomeCardsAdapter(
     private val client: JellyfinClient,
     private val onFocused: (position: Int, item: BaseItemDto) -> Unit,
     private val onClicked: (item: BaseItemDto) -> Unit,
-    private val onMenu: (item: BaseItemDto) -> Unit,
+    private val onMenu: (item: BaseItemDto, anchor: View) -> Unit,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private var items: List<BaseItemDto> = emptyList()
@@ -247,7 +247,7 @@ private class HomeCardsAdapter(
         private val client: JellyfinClient,
         private val onFocused: (Int, BaseItemDto) -> Unit,
         private val onClicked: (BaseItemDto) -> Unit,
-        private val onMenu: (BaseItemDto) -> Unit,
+        private val onMenu: (BaseItemDto, View) -> Unit,
     ) : RecyclerView.ViewHolder(binding.root) {
         private var current: BaseItemDto? = null
         private var loadedUrl: String? = URL_UNSET
@@ -270,13 +270,13 @@ private class HomeCardsAdapter(
                 }
             }
             binding.wideCardRoot.setOnClickListener { current?.let(onClicked) }
-            binding.wideCardRoot.setOnLongClickListener {
-                current?.let(onMenu)
+            binding.wideCardRoot.setOnLongClickListener { v ->
+                current?.let { onMenu(it, v) }
                 true
             }
-            binding.wideCardRoot.setOnKeyListener { _, keyCode, event ->
+            binding.wideCardRoot.setOnKeyListener { v, keyCode, event ->
                 if (keyCode == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_UP) {
-                    current?.let(onMenu)
+                    current?.let { onMenu(it, v) }
                     true
                 } else {
                     false
@@ -341,7 +341,7 @@ private class HomeCardsAdapter(
         private val client: JellyfinClient,
         private val onFocused: (Int, BaseItemDto) -> Unit,
         private val onClicked: (BaseItemDto) -> Unit,
-        private val onMenu: (BaseItemDto) -> Unit,
+        private val onMenu: (BaseItemDto, View) -> Unit,
     ) : RecyclerView.ViewHolder(binding.root) {
         private var current: BaseItemDto? = null
         private var loadedUrl: String? = URL_UNSET
@@ -364,13 +364,13 @@ private class HomeCardsAdapter(
                 }
             }
             binding.cardRoot.setOnClickListener { current?.let(onClicked) }
-            binding.cardRoot.setOnLongClickListener {
-                current?.let(onMenu)
+            binding.cardRoot.setOnLongClickListener { v ->
+                current?.let { onMenu(it, v) }
                 true
             }
-            binding.cardRoot.setOnKeyListener { _, keyCode, event ->
+            binding.cardRoot.setOnKeyListener { v, keyCode, event ->
                 if (keyCode == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_UP) {
-                    current?.let(onMenu)
+                    current?.let { onMenu(it, v) }
                     true
                 } else {
                     false

@@ -1,5 +1,6 @@
 package io.github.viren070.aiostreams.tv.ui.details
 
+import android.app.Dialog
 import android.content.Context
 import android.view.LayoutInflater
 import android.view.View
@@ -22,6 +23,7 @@ import io.github.viren070.aiostreams.tv.data.DetailsLogic
 import io.github.viren070.aiostreams.tv.data.StreamPrefetchCache
 import io.github.viren070.aiostreams.tv.data.StreamSelection
 import io.github.viren070.aiostreams.tv.databinding.ViewItemDetailsBinding
+import io.github.viren070.aiostreams.tv.ui.TvContextMenu
 import io.github.viren070.aiostreams.tv.ui.TvHorizontalLayoutManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +87,7 @@ class ItemDetailsView(
     private var prefetchedPrimaryId: String? = null
     private var watchedBusy = false
     private var favBusy = false
+    private var activeDialog: Dialog? = null
     private var lastBackdropUrl: String? = null
     private var lastLogoUrl: String? = null
     private val initialFocusRunnable = Runnable { focusDefault() }
@@ -97,10 +100,7 @@ class ItemDetailsView(
             val resumeMs = (ep.userData?.playbackPositionTicks ?: 0L) / 10_000L
             onPlayItem(ep, resumeMs, false)
         },
-        onLongClick = { ep ->
-            val resumeMs = (ep.userData?.playbackPositionTicks ?: 0L) / 10_000L
-            onPlayItem(ep, resumeMs, true)
-        },
+        onLongClick = { ep, anchor -> showEpisodeMenu(ep, anchor) },
     )
     private val castAdapter = CastAdapter()
     private val collectionAdapter = RelatedPostersAdapter(client, onOpenItem)
@@ -162,6 +162,8 @@ class ItemDetailsView(
     }
 
     fun destroy() {
+        activeDialog?.dismiss()
+        activeDialog = null
         binding.detailsRoot.removeCallbacks(initialFocusRunnable)
         screenScope.cancel()
         binding.seasonsList.adapter = null
@@ -500,6 +502,112 @@ class ItemDetailsView(
         episodePrefetchJob = screenScope.launch {
             delay(600L)
             prefetchCache.prefetch(ep.id)
+        }
+    }
+
+    private fun showEpisodeMenu(ep: BaseItemDto, anchor: View) {
+        val currentList = episodesAdapter.currentList
+        val idx = currentList.indexOfFirst { it.id == ep.id }
+        val played = ep.userData?.played == true
+        val resumeMs = (ep.userData?.playbackPositionTicks ?: 0L) / 10_000L
+        val unwatchedUpToHere = if (idx >= 0) {
+            currentList.subList(0, idx + 1).filter { it.userData?.played != true }
+        } else {
+            emptyList()
+        }
+
+        val actions = ArrayList<Pair<String, () -> Unit>>()
+        actions += (if (resumeMs > 0L) "Resume" else "Play") to { onPlayItem(ep, resumeMs, false) }
+        actions += "Choose Stream" to { onPlayItem(ep, resumeMs, true) }
+        actions += (if (played) "Mark Unwatched" else "Mark Watched") to {
+            markEpisodesWatched(listOf(ep), watched = !played, message = if (played) "Marked unwatched" else "Marked watched")
+        }
+        if (unwatchedUpToHere.size > 1 || (unwatchedUpToHere.size == 1 && unwatchedUpToHere.first().id != ep.id)) {
+            actions += "Mark Watched Up To Here" to {
+                markEpisodesWatched(unwatchedUpToHere, watched = true, message = "Marked ${unwatchedUpToHere.size} episodes watched")
+            }
+        }
+        if (resumeMs > 0L) {
+            actions += "Clear Progress" to {
+                screenScope.launch {
+                    val ok = suspendRunCatching { client.clearResume(userId, ep.id) }.isSuccess
+                    if (!ok) {
+                        Toast.makeText(context, "Action failed", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    patchEpisodesLocally(setOf(ep.id)) { ud -> ud.copy(playbackPositionTicks = 0L, playedPercentage = null) }
+                    onWatchStateChanged(ep.id, null, null)
+                    Toast.makeText(context, "Progress cleared", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        val num = ep.indexNumber?.let { if (it < 10) "E0$it" else "E$it" }
+        val title = listOfNotNull(num, ep.name.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { ep.displayTitle }
+        activeDialog?.dismiss()
+        activeDialog = TvContextMenu.show(
+            context = context,
+            title = title,
+            items = actions.map { it.first },
+            anchor = anchor,
+            onDismiss = { activeDialog = null },
+            onPick = { which -> actions[which].second() },
+        )
+    }
+
+    private fun markEpisodesWatched(targets: List<BaseItemDto>, watched: Boolean, message: String) {
+        if (targets.isEmpty() || watchedBusy) return
+        watchedBusy = true
+        screenScope.launch {
+            try {
+                val succeeded = HashSet<String>(targets.size)
+                for (target in targets) {
+                    if (suspendRunCatching { client.setPlayed(userId, target.id, watched) }.isSuccess) {
+                        succeeded += target.id
+                    }
+                }
+                if (succeeded.isEmpty()) {
+                    Toast.makeText(context, "Action failed", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                patchEpisodesLocally(succeeded) { ud ->
+                    ud.copy(
+                        played = watched,
+                        playbackPositionTicks = if (watched) 0L else ud.playbackPositionTicks,
+                        playedPercentage = if (watched) null else ud.playedPercentage,
+                    )
+                }
+                val nextUnwatched = episodesAdapter.currentList.firstOrNull { it.userData?.played != true }
+                if (nextUnwatched != null) {
+                    primaryPlayable = nextUnwatched
+                    renderPrimaryPlayButton()
+                    apiCache?.write(cacheScope, "nextup:$pageItemId", BaseItemDto.serializer(), nextUnwatched)
+                }
+                for (id in succeeded) {
+                    onWatchStateChanged(id, watched, null)
+                }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            } finally {
+                watchedBusy = false
+            }
+        }
+    }
+
+    private fun patchEpisodesLocally(ids: Set<String>, patch: (UserItemDataDto) -> UserItemDataDto) {
+        val updated = episodesAdapter.currentList.map { ep ->
+            if (ep.id in ids) ep.copy(userData = patch(ep.userData ?: UserItemDataDto())) else ep
+        }
+        episodesAdapter.submitList(updated)
+        val sid = selectedSeasonId
+        if (sid != null && updated.isNotEmpty()) {
+            screenScope.launch {
+                apiCache?.write(
+                    cacheScope,
+                    "eps:$pageItemId:$sid",
+                    BaseItemQueryResult.serializer(),
+                    BaseItemQueryResult(items = updated, totalRecordCount = updated.size),
+                )
+            }
         }
     }
 

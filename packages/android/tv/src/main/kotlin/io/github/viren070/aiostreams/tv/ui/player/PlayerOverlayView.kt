@@ -421,8 +421,26 @@ class PlayerOverlayView(
             binding.playerStatusText.text = notice
         }
 
+        // Subtle "Skipping intro" pill when auto-skip fires.
+        if (state.autoSkipNoticeId != prev.autoSkipNoticeId && !state.autoSkipNotice.isNullOrBlank()) {
+            quickSkipTotalSec = 0
+            binding.playerQuickSkipPill.text = state.autoSkipNotice
+            binding.playerQuickSkipPill.isVisible = true
+            quickSkipJob?.cancel()
+            quickSkipJob = overlayScope.launch {
+                delay(1_800L)
+                binding.playerQuickSkipPill.isVisible = false
+            }
+        }
+
         // Skip Intro / Recap / Credits pill (guarded text update -> zero relayout churn)
-        val skip = state.activeSkip?.takeIf { !it.autoSkip && !scrubbing && !binding.playerUpNextBox.isVisible }
+        val autoSkipIntro = (context.applicationContext as TvApp).settingsStore.autoSkipIntro
+        val skip = state.activeSkip?.takeIf {
+            !it.autoSkip &&
+                !(autoSkipIntro && it.type.equals("Intro", ignoreCase = true)) &&
+                !scrubbing &&
+                !binding.playerUpNextBox.isVisible
+        }
         val wasSkipVisible = binding.playerBtnSkip.isVisible
         if (binding.playerBtnSkip.isVisible != (skip != null)) {
             binding.playerBtnSkip.isVisible = skip != null

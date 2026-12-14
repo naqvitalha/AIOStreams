@@ -1,5 +1,6 @@
 package io.github.viren070.aiostreams.tv.ui.details
 
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -67,7 +68,7 @@ class EpisodeCardsAdapter(
     private val client: JellyfinClient,
     private val onFocused: (BaseItemDto) -> Unit,
     private val onClick: (BaseItemDto) -> Unit,
-    private val onLongClick: (BaseItemDto) -> Unit = onClick,
+    private val onLongClick: (BaseItemDto, View) -> Unit = { ep, _ -> onClick(ep) },
 ) : ListAdapter<BaseItemDto, EpisodeCardsAdapter.Holder>(ItemDiff) {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
@@ -92,7 +93,7 @@ class EpisodeCardsAdapter(
         private val client: JellyfinClient,
         private val onFocused: (BaseItemDto) -> Unit,
         private val onClick: (BaseItemDto) -> Unit,
-        private val onLongClick: (BaseItemDto) -> Unit,
+        private val onLongClick: (BaseItemDto, View) -> Unit,
     ) : RecyclerView.ViewHolder(binding.root) {
         private var current: BaseItemDto? = null
         private var loadedUrl: String? = URL_UNSET
@@ -111,10 +112,19 @@ class EpisodeCardsAdapter(
                 if (hasFocus) current?.let(onFocused)
             }
             binding.episodeRoot.setOnClickListener { current?.let(onClick) }
-            binding.episodeRoot.setOnLongClickListener {
+            binding.episodeRoot.setOnLongClickListener { v ->
                 val ep = current ?: return@setOnLongClickListener false
-                onLongClick(ep)
+                onLongClick(ep, v)
                 true
+            }
+            binding.episodeRoot.setOnKeyListener { v, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_UP) {
+                    val ep = current ?: return@setOnKeyListener false
+                    onLongClick(ep, v)
+                    true
+                } else {
+                    false
+                }
             }
         }
 

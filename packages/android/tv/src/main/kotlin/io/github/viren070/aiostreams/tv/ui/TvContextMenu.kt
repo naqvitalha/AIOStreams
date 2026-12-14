@@ -180,6 +180,16 @@ object TvContextMenu {
 
             val validAnchor = anchor?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 }
             if (validAnchor != null) {
+                // Measure panel upfront before show() so it opens at the exact final position with zero jump.
+                root.measure(
+                    View.MeasureSpec.makeMeasureSpec(panelW, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST),
+                )
+                val measuredH = root.measuredHeight.coerceIn(dp(64), maxH)
+                if (root.measuredHeight > maxH) {
+                    setLayout(panelW, maxH)
+                }
+
                 val loc = IntArray(2)
                 validAnchor.getLocationInWindow(loc)
                 val anchorX = loc[0]
@@ -189,36 +199,25 @@ object TvContextMenu {
                 val isBottomBar = anchorY > (screenH * 0.72f)
                 setGravity(Gravity.TOP or Gravity.START)
 
-                fun positionForHeight(measuredH: Int) {
-                    val h = measuredH.coerceAtMost(maxH)
-                    val targetX = if (isBottomBar) {
-                        (anchorX + anchorW / 2 - panelW / 2).coerceIn(margin, (screenW - panelW - margin).coerceAtLeast(margin))
+                val targetX = if (isBottomBar) {
+                    (anchorX + anchorW / 2 - panelW / 2).coerceIn(margin, (screenW - panelW - margin).coerceAtLeast(margin))
+                } else {
+                    val rightSpot = anchorX + anchorW + dp(12)
+                    if (rightSpot + panelW + margin <= screenW) {
+                        rightSpot
                     } else {
-                        val rightSpot = anchorX + anchorW + dp(12)
-                        if (rightSpot + panelW + margin <= screenW) {
-                            rightSpot
-                        } else {
-                            (anchorX - panelW - dp(12)).coerceIn(margin, (screenW - panelW - margin).coerceAtLeast(margin))
-                        }
-                    }
-                    val targetY = if (isBottomBar) {
-                        (anchorY - h - dp(12)).coerceIn(margin, (screenH - h - margin).coerceAtLeast(margin))
-                    } else {
-                        anchorY.coerceIn(margin, (screenH - h - margin).coerceAtLeast(margin))
-                    }
-                    val lp = attributes
-                    if (lp.x != targetX || lp.y != targetY) {
-                        lp.x = targetX
-                        lp.y = targetY
-                        attributes = lp
+                        (anchorX - panelW - dp(12)).coerceIn(margin, (screenW - panelW - margin).coerceAtLeast(margin))
                     }
                 }
-
-                positionForHeight(dp(260))
-                root.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
-                    val h = bottom - top
-                    if (h > maxH) setLayout(panelW, maxH)
-                    positionForHeight(h)
+                val targetY = if (isBottomBar) {
+                    (anchorY - measuredH - dp(12)).coerceIn(margin, (screenH - measuredH - margin).coerceAtLeast(margin))
+                } else {
+                    (anchorY + (anchorH - measuredH).coerceAtMost(0) / 2)
+                        .coerceIn(margin, (screenH - measuredH - margin).coerceAtLeast(margin))
+                }
+                attributes = attributes.apply {
+                    x = targetX
+                    y = targetY
                 }
             } else {
                 setGravity(Gravity.END or Gravity.CENTER_VERTICAL)

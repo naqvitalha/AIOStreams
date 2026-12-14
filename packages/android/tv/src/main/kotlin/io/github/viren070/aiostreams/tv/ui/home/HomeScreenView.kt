@@ -520,7 +520,7 @@ class HomeScreenView(
         }
     }
 
-    private fun showItemMenu(rowId: String, item: BaseItemDto) {
+    private fun showItemMenu(rowId: String, item: BaseItemDto, anchor: View) {
         val played = item.userData?.played == true
         val fav = item.userData?.isFavorite == true
         val hasResume = (item.userData?.playbackPositionTicks ?: 0L) > 0L
@@ -580,7 +580,7 @@ class HomeScreenView(
             context = context,
             title = item.displayTitle,
             items = labels,
-            anchor = binding.root.findFocus(),
+            anchor = anchor,
             onDismiss = { activeDialog = null },
             onPick = { which -> actions[which].second() },
         )

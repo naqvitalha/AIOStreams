@@ -115,6 +115,10 @@ class TvSettingsStore internal constructor(
         get() = prefs.getBoolean(KEY_FILTER_TRACKS, true)
         set(value) = prefs.edit().putBoolean(KEY_FILTER_TRACKS, value).apply()
 
+    var autoSkipIntro: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SKIP_INTRO, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_SKIP_INTRO, value).apply()
+
     fun effectiveAudioLanguages(syncedPrefs: Map<String, String>): List<String> {
         if (audioLanguage.isNotBlank()) return listOf(audioLanguage)
         return parseLangCsv(syncedPrefs["audioLanguages"] ?: syncedPrefs["audioLanguage"])
@@ -168,6 +172,7 @@ class TvSettingsStore internal constructor(
         private const val KEY_SUBTITLE_LANG = "subtitle_language"
         private const val KEY_SUBTITLE_MODE = "subtitle_mode"
         private const val KEY_FILTER_TRACKS = "filter_tracks_preferred"
+        private const val KEY_AUTO_SKIP_INTRO = "auto_skip_intro"
 
         const val PASSTHROUGH_AUTO = "auto"
         const val PASSTHROUGH_ALWAYS = "always"

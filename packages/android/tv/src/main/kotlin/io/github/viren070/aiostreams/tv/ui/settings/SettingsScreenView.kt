@@ -210,6 +210,15 @@ class SettingsScreenView(
             settings.filterTracksToPreferred = !settings.filterTracksToPreferred
             rebuildRows()
         }
+        rows += Row.Action(
+            id = "auto_skip_intro",
+            title = "Auto-Skip Intro",
+            summary = "Automatically skip show intros when intro markers are available",
+            value = if (settings.autoSkipIntro) "On" else "Off",
+        ) {
+            settings.autoSkipIntro = !settings.autoSkipIntro
+            rebuildRows()
+        }
 
         rows += Row.Header("Appearance")
         rows += Row.Action(
