@@ -129,6 +129,9 @@ class HomeRowsAdapter(
             val sameRow = prev != null && prev.id == row.id
             boundRow = row
             binding.rowTitle.text = row.title
+            val badge = row.label?.takeIf { !row.title.contains(it, ignoreCase = true) }
+            binding.rowLabel.visibility = if (badge != null) View.VISIBLE else View.GONE
+            if (badge != null) binding.rowLabel.text = badge
             val listWithLoader = if (row.loadingMore) row.items + LOADING_SENTINEL else row.items
             if (!sameRow) {
                 cardsAdapter.replaceAll(listWithLoader)
@@ -145,6 +148,7 @@ class HomeRowsAdapter(
         override fun areItemsTheSame(a: HomeRow, b: HomeRow): Boolean = a.id == b.id
         override fun areContentsTheSame(a: HomeRow, b: HomeRow): Boolean =
             a.title == b.title &&
+                a.label == b.label &&
                 a.shape == b.shape &&
                 a.loading == b.loading &&
                 a.loadingMore == b.loadingMore &&

@@ -26,6 +26,7 @@ enum class HomeRowShape { WIDE, POSTER }
 data class HomeRow(
     val id: String,
     val title: String,
+    val label: String? = null,
     val shape: HomeRowShape,
     val parentId: String? = null,
     val includeTypes: String? = null,
@@ -59,6 +60,14 @@ object HomeRowLogic {
         "tvshows" -> "Series"
         "boxsets" -> "BoxSet"
         else -> "Movie,Series"
+    }
+
+    /** Matches official AIOStreams `libraryLabel()` so catalogs sharing a name (e.g. Trending) show Movies / Shows. */
+    fun libraryLabel(view: BaseItemDto): String? = when (view.collectionType) {
+        "movies" -> "Movies"
+        "tvshows" -> "Shows"
+        "boxsets" -> "Collections"
+        else -> null
     }
 
     /** Parses ISO-8601 UTC, offset (+HH:MM), and date-only (YYYY-MM-DD) timestamps safely on API 24+. */
@@ -244,6 +253,7 @@ class HomeRepository(
             rows += HomeRow(
                 id = "view:$libId",
                 title = lib.name.ifBlank { "Catalog" },
+                label = HomeRowLogic.libraryLabel(lib),
                 shape = HomeRowShape.POSTER,
                 parentId = libId,
                 includeTypes = HomeRowLogic.libraryTypes(lib),

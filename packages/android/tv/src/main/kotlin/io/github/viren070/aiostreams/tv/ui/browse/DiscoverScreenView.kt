@@ -310,9 +310,15 @@ class DiscoverScreenView(
         else -> if (selectedType == MediaTypeFilter.ALL) HomeRowLogic.libraryTypes(cat) else selectedType.apiParam
     }
 
+    private fun catalogDisplayName(c: BaseItemDto): String {
+        val base = c.name.ifBlank { "Catalog" }
+        val kind = HomeRowLogic.libraryLabel(c)
+        return if (kind != null && !base.contains(kind, ignoreCase = true)) "$base · $kind" else base
+    }
+
     private fun updateFilterLabels() {
         val cat = selectedCatalog
-        binding.discoverBtnCatalog.text = "${cat?.name?.ifBlank { "Catalog" } ?: "Catalog"} ▾"
+        binding.discoverBtnCatalog.text = "${cat?.let(::catalogDisplayName) ?: "Catalog"} ▾"
         val mixedCatalog = cat == null || cat.collectionType == null || cat.collectionType == "mixed"
         binding.discoverBtnType.isVisible = mixedCatalog
         binding.discoverBtnType.text = "${selectedType.label} ▾"
@@ -324,7 +330,7 @@ class DiscoverScreenView(
     private fun openCatalogDialog() {
         if (catalogs.isEmpty()) return
         val labels = catalogs.map { c ->
-            (if (c.id == selectedCatalog?.id) "✓  " else "    ") + c.name.ifBlank { "Catalog" }
+            (if (c.id == selectedCatalog?.id) "✓  " else "    ") + catalogDisplayName(c)
         }.toTypedArray()
         showChoiceDialog("Catalog", labels) { which ->
             val picked = catalogs[which]
