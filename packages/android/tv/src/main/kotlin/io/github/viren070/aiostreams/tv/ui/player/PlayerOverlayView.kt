@@ -4,6 +4,9 @@ import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.net.TrafficStats
+import android.os.Debug
+import android.os.Process
 import android.os.SystemClock
 import android.text.TextUtils
 import android.text.format.DateFormat
@@ -93,6 +96,9 @@ class PlayerOverlayView(
     private var lastQuickSkipUptime = 0L
     private var statsVisible = false
     private var statsJob: Job? = null
+    private var lastStatsRxBytes = -1L
+    private var lastStatsUptimeMs = 0L
+    private val statsMemInfo = Debug.MemoryInfo()
 
     // Up Next state
     private var upNextDismissedForId: String? = null
@@ -912,6 +918,8 @@ class PlayerOverlayView(
         binding.playerStatsBox.isVisible = statsVisible
         statsJob?.cancel()
         statsJob = null
+        lastStatsRxBytes = -1L
+        lastStatsUptimeMs = 0L
         if (!statsVisible) return
         statsJob = overlayScope.launch {
             while (statsVisible) {
@@ -923,7 +931,42 @@ class PlayerOverlayView(
 
     private fun renderStatsRows() {
         val raw = controller.playbackStats()
-        val rows = if (raw != null) PlayerLogic.formatPlaybackStats(raw) else emptyList()
+        val baseRows = if (raw != null) PlayerLogic.formatPlaybackStats(raw) else emptyList()
+        val rows = ArrayList<Pair<String, String>>(baseRows.size + 2)
+
+        // Compute live app network download speed via TrafficStats (covers both ExoPlayer & mpv).
+        val nowUptime = SystemClock.elapsedRealtime()
+        val curRx = TrafficStats.getUidRxBytes(Process.myUid())
+        val speedText = if (curRx >= 0L && lastStatsRxBytes >= 0L && nowUptime > lastStatsUptimeMs) {
+            val bytesPerSec = ((curRx - lastStatsRxBytes).coerceAtLeast(0L) * 1000.0) / (nowUptime - lastStatsUptimeMs)
+            val mbps = (bytesPerSec * 8.0) / 1_000_000.0
+            val mbs = bytesPerSec / (1024.0 * 1024.0)
+            String.format(java.util.Locale.US, "%.1f Mbps (%.1f MB/s)", mbps, mbs)
+        } else {
+            null
+        }
+        if (curRx >= 0L) {
+            lastStatsRxBytes = curRx
+            lastStatsUptimeMs = nowUptime
+        }
+
+        // True total resident app memory (PSS — what Android's OOM killer actually measures).
+        Debug.getMemoryInfo(statsMemInfo)
+        val totalPssMb = statsMemInfo.totalPss / 1024
+
+        for ((label, value) in baseRows) {
+            if (label == "Buffer") {
+                rows += label to value
+                if (speedText != null) rows += "Download" to speedText
+            } else if (label == "Memory") {
+                rows += "Memory" to if (totalPssMb > 0) "${totalPssMb} MB total ($value)" else value
+            } else {
+                rows += label to value
+            }
+        }
+        if (rows.none { it.first == "Download" } && speedText != null && baseRows.isNotEmpty()) {
+            rows += "Download" to speedText
+        }
         val container = binding.playerStatsRows
         container.removeAllViews()
         val density = context.resources.displayMetrics.density
