@@ -210,6 +210,103 @@ object PlayerLogic {
         return syncedPrefs[key]?.lowercase(Locale.US)?.takeIf { it in setOf("ask", "skip", "none") } ?: "ask"
     }
 
+    /** Formats ExoPlayer / mpv `engine.stats()` JSON into clean label-value rows for the TV stats card. */
+    fun formatPlaybackStats(stats: kotlinx.serialization.json.JsonObject): List<Pair<String, String>> {
+        fun str(k: String): String? =
+            (stats[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+        fun dbl(k: String): Double? =
+            (stats[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
+        fun lng(k: String): Long? = dbl(k)?.toLong()
+        fun shortMime(mime: String?): String? = mime?.substringAfter('/')?.uppercase(Locale.US)?.let {
+            when (it) {
+                "HEVC" -> "HEVC"
+                "AVC" -> "H.264"
+                "AV01" -> "AV1"
+                "DOLBY-VISION" -> "Dolby Vision"
+                "EAC3" -> "E-AC3"
+                "EAC3-JOC" -> "E-AC3 Atmos"
+                "AC3" -> "AC3"
+                "TRUE-HD" -> "TrueHD"
+                "VND.DTS" -> "DTS"
+                "VND.DTS.HD" -> "DTS-HD"
+                "RAW" -> "PCM"
+                else -> it
+            }
+        }
+
+        val rows = ArrayList<Pair<String, String>>(9)
+        str("engine")?.let { eng ->
+            rows += "Engine" to if (eng.equals("mpv", ignoreCase = true)) "mpv" else "ExoPlayer"
+        }
+
+        val w = lng("width")
+        val h = lng("height")
+        val fps = dbl("frameRate")?.takeIf { it > 0.0 }
+        val vCodec = shortMime(str("videoMime"))
+        val vBitrate = lng("videoBitrate")?.takeIf { it > 0L }
+        val videoParts = listOfNotNull(
+            if (w != null && h != null && w > 0 && h > 0) "${w}×${h}" else null,
+            fps?.let { String.format(Locale.US, "%.2f fps", it).replace(".00 fps", " fps") },
+            vCodec,
+            vBitrate?.let { String.format(Locale.US, "%.1f Mbps", it / 1_000_000.0) },
+        )
+        if (videoParts.isNotEmpty()) rows += "Video" to videoParts.joinToString(" · ")
+
+        val dvRoute = str("dolbyVisionRoute")
+        val dvCodecs = str("dolbyVisionCodecs")
+        val transfer = lng("colorTransfer")?.toInt()
+        val space = lng("colorSpace")?.toInt()
+        val hdrText = when {
+            dvRoute != null -> "Dolby Vision ($dvRoute)"
+            dvCodecs != null -> "Dolby Vision ($dvCodecs)"
+            transfer == 6 -> if (space == 6) "HDR10 · BT.2020" else "HDR10 (PQ)"
+            transfer == 7 -> if (space == 6) "HLG · BT.2020" else "HLG"
+            space == 6 -> "BT.2020"
+            transfer != null && transfer > 0 -> "SDR"
+            else -> null
+        }
+        if (hdrText != null) rows += "Color / HDR" to hdrText
+
+        str("videoDecoder")?.let { dec -> rows += "Decoder" to dec }
+
+        val aCodec = shortMime(str("audioMime"))
+        val ch = lng("channels")?.takeIf { it > 0L }
+        val sr = lng("sampleRate")?.takeIf { it > 0L }
+        val audioParts = listOfNotNull(
+            aCodec,
+            ch?.let { "${it}ch" },
+            sr?.let { "${it / 1000} kHz" },
+        )
+        if (audioParts.isNotEmpty()) rows += "Audio" to audioParts.joinToString(" · ")
+
+        val outMime = shortMime(str("outputMime"))
+        val outCh = lng("outputChannels")?.takeIf { it > 0L }
+        if (outMime != null) {
+            val mode = if (outMime == "PCM") "Decode" else "Passthrough"
+            val chText = outCh?.let { " · ${it}ch" }.orEmpty()
+            rows += "Output" to "$outMime ($mode)$chText"
+        }
+
+        val rendered = lng("renderedFrames")
+        val dropped = lng("droppedFrames")
+        if (rendered != null || dropped != null) {
+            rows += "Frames" to "${rendered ?: 0} rendered · ${dropped ?: 0} dropped"
+        }
+
+        val bufMs = lng("bufferedMs")
+        if (bufMs != null && bufMs >= 0L) {
+            rows += "Buffer" to String.format(Locale.US, "%.1fs ahead", bufMs / 1000.0)
+        }
+
+        val javaMb = lng("javaHeap")?.let { it / (1024L * 1024L) }
+        val nativeMb = lng("nativeHeap")?.let { it / (1024L * 1024L) }
+        if (javaMb != null && nativeMb != null) {
+            rows += "Memory" to "Java ${javaMb} MB · Native ${nativeMb} MB"
+        }
+
+        return rows
+    }
+
     private fun skipLabel(type: String): String = when (type.lowercase(Locale.US)) {
         "intro" -> "Skip Intro"
         "recap" -> "Skip Recap"

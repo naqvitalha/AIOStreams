@@ -123,4 +123,32 @@ class PlayerHudTest {
         assertTrue(PlayerLogic.shouldShowUpNext(2_410_000L, 2_500_000L, emptyList(), emptyMap(), prompts))
         assertFalse(PlayerLogic.shouldShowUpNext(30_000L, 50_000L, emptyList(), emptyMap(), prompts))
     }
+
+    @Test
+    fun formatPlaybackStatsFormatsVideoHdrAudioAndFrames() {
+        val raw = kotlinx.serialization.json.buildJsonObject {
+            put("engine", kotlinx.serialization.json.JsonPrimitive("exoplayer"))
+            put("width", kotlinx.serialization.json.JsonPrimitive(3840))
+            put("height", kotlinx.serialization.json.JsonPrimitive(2160))
+            put("frameRate", kotlinx.serialization.json.JsonPrimitive(23.976))
+            put("videoMime", kotlinx.serialization.json.JsonPrimitive("video/hevc"))
+            put("dolbyVisionRoute", kotlinx.serialization.json.JsonPrimitive("P7 -> P8.1"))
+            put("audioMime", kotlinx.serialization.json.JsonPrimitive("audio/eac3-joc"))
+            put("channels", kotlinx.serialization.json.JsonPrimitive(6))
+            put("sampleRate", kotlinx.serialization.json.JsonPrimitive(48000))
+            put("outputMime", kotlinx.serialization.json.JsonPrimitive("audio/eac3-joc"))
+            put("outputChannels", kotlinx.serialization.json.JsonPrimitive(6))
+            put("renderedFrames", kotlinx.serialization.json.JsonPrimitive(1200))
+            put("droppedFrames", kotlinx.serialization.json.JsonPrimitive(0))
+            put("bufferedMs", kotlinx.serialization.json.JsonPrimitive(15_400))
+        }
+        val map = PlayerLogic.formatPlaybackStats(raw).toMap()
+        assertEquals("ExoPlayer", map["Engine"])
+        assertEquals("3840×2160 · 23.98 fps · HEVC", map["Video"])
+        assertEquals("Dolby Vision (P7 -> P8.1)", map["Color / HDR"])
+        assertEquals("E-AC3 Atmos · 6ch · 48 kHz", map["Audio"])
+        assertEquals("E-AC3 Atmos (Passthrough) · 6ch", map["Output"])
+        assertEquals("1200 rendered · 0 dropped", map["Frames"])
+        assertEquals("15.4s ahead", map["Buffer"])
+    }
 }

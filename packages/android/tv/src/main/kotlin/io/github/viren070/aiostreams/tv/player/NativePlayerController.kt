@@ -209,6 +209,9 @@ class NativePlayerController(
 
     fun isHdmiRelinking(): Boolean = frameRates.relinking()
 
+    /** Live playback statistics snapshot from the active engine (ExoPlayer or mpv), or null if idle. */
+    fun playbackStats(): JsonObject? = engine?.stats()
+
     fun flushPendingStops(client: JellyfinClient, userId: String) {
         scope.launch {
             runCatching { app.pendingStopStore.flush(client, userId) }

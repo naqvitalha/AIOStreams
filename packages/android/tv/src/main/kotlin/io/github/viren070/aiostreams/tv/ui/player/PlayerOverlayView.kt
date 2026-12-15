@@ -3,14 +3,19 @@ package io.github.viren070.aiostreams.tv.ui.player
 import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.os.SystemClock
+import android.text.TextUtils
 import android.text.format.DateFormat
+import android.view.Gravity
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.view.isVisible
 import coil3.load
 import coil3.request.crossfade
@@ -82,10 +87,12 @@ class PlayerOverlayView(
     private var scrubTapCount = 0
     private var lastScrubTapUptime = 0L
 
-    // Quick-skip indicator
+    // Quick-skip indicator & live playback stats overlay
     private var quickSkipJob: Job? = null
     private var quickSkipTotalSec = 0
     private var lastQuickSkipUptime = 0L
+    private var statsVisible = false
+    private var statsJob: Job? = null
 
     // Up Next state
     private var upNextDismissedForId: String? = null
@@ -337,6 +344,7 @@ class PlayerOverlayView(
         activeDialog?.dismiss()
         activeDialog = null
         quickSkipJob?.cancel()
+        statsJob?.cancel()
         autoHideJob?.cancel()
         scrubCommitJob?.cancel()
         thumbDebounceJob?.cancel()
@@ -892,8 +900,78 @@ class PlayerOverlayView(
             val mark = if (lastState.fit == fit) " · Active" else ""
             items += "Video: $name$mark" to { controller.setFit(fit) }
         }
-        showListDialog("Speed & Aspect Fit", items.map { it.first }, selectedIdx, anchor = binding.playerBtnSpeedFit) { which ->
+        val statsMark = if (statsVisible) "On" else "Off"
+        items += "Playback Stats: $statsMark" to { toggleStatsOverlay() }
+        showListDialog("Options", items.map { it.first }, selectedIdx, anchor = binding.playerBtnSpeedFit) { which ->
             items[which].second()
+        }
+    }
+
+    private fun toggleStatsOverlay() {
+        statsVisible = !statsVisible
+        binding.playerStatsBox.isVisible = statsVisible
+        statsJob?.cancel()
+        statsJob = null
+        if (!statsVisible) return
+        statsJob = overlayScope.launch {
+            while (statsVisible) {
+                renderStatsRows()
+                delay(1_000L)
+            }
+        }
+    }
+
+    private fun renderStatsRows() {
+        val raw = controller.playbackStats()
+        val rows = if (raw != null) PlayerLogic.formatPlaybackStats(raw) else emptyList()
+        val container = binding.playerStatsRows
+        container.removeAllViews()
+        val density = context.resources.displayMetrics.density
+        val padV = (3 * density).toInt()
+        val gap = (10 * density).toInt()
+        val labelColor = context.getColor(R.color.tv_text_secondary)
+        val valueColor = context.getColor(R.color.tv_text_primary)
+        val warnColor = context.getColor(R.color.tv_error)
+
+        if (rows.isEmpty()) {
+            val tv = TextView(context).apply {
+                text = "Waiting for playback stats…"
+                setTextColor(labelColor)
+                textSize = 12f
+            }
+            container.addView(tv)
+            return
+        }
+
+        for ((label, value) in rows) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, padV, 0, padV)
+            }
+            val labelTv = TextView(context).apply {
+                text = label
+                setTextColor(labelColor)
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { marginEnd = gap }
+            }
+            val isDroppedWarn = label == "Frames" && !value.contains("0 dropped")
+            val valueTv = TextView(context).apply {
+                text = value
+                setTextColor(if (isDroppedWarn) warnColor else valueColor)
+                textSize = 12f
+                typeface = Typeface.MONOSPACE
+                gravity = Gravity.END
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            row.addView(labelTv)
+            row.addView(valueTv)
+            container.addView(row)
         }
     }
 
