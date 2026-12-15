@@ -293,6 +293,14 @@ class JellyfinClient(
         )
     }
 
+    /** Native AIOStreams server endpoint: marks this episode and all prior episodes/seasons watched in one call. */
+    suspend fun setPlayedUpTo(episodeId: String) {
+        requestRaw(
+            method = "POST",
+            path = "/AIOStreams/PlayedUpTo/${encodePathSegment(episodeId)}",
+        )
+    }
+
     suspend fun setFavorite(userId: String, itemId: String, favorite: Boolean) {
         requestRaw(
             method = if (favorite) "POST" else "DELETE",

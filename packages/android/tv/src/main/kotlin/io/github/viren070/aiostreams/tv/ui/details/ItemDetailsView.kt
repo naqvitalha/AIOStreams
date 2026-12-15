@@ -538,10 +538,8 @@ class ItemDetailsView(
         actions += (if (played) "Mark Unwatched" else "Mark Watched") to {
             markEpisodesWatched(listOf(ep), watched = !played, message = if (played) "Marked unwatched" else "Marked watched")
         }
-        if (unwatchedUpToHere.size > 1 || (unwatchedUpToHere.size == 1 && unwatchedUpToHere.first().id != ep.id)) {
-            actions += "Mark Watched Up To Here" to {
-                markEpisodesWatched(unwatchedUpToHere, watched = true, message = "Marked ${unwatchedUpToHere.size} episodes watched")
-            }
+        actions += "Mark Watched Up To Here" to {
+            markWatchedUpTo(ep, unwatchedUpToHere)
         }
         if (resumeMs > 0L) {
             actions += "Clear Progress" to {
@@ -569,6 +567,56 @@ class ItemDetailsView(
             onDismiss = { activeDialog = null },
             onPick = { which -> actions[which].second() },
         )
+    }
+
+    private fun markWatchedUpTo(ep: BaseItemDto, currentSeasonUnwatched: List<BaseItemDto>) {
+        if (watchedBusy) return
+        watchedBusy = true
+        screenScope.launch {
+            try {
+                // Prefer native AIOStreams single-call PlayedUpTo (marks prior seasons too); fall back to per-episode.
+                val nativeOk = suspendRunCatching { client.setPlayedUpTo(ep.id) }.isSuccess
+                val succeeded = HashSet<String>()
+                if (nativeOk) {
+                    val list = episodesAdapter.currentList
+                    val idx = list.indexOfFirst { it.id == ep.id }
+                    if (idx >= 0) {
+                        for (i in 0..idx) succeeded += list[i].id
+                    } else {
+                        succeeded += ep.id
+                    }
+                    // Evict cached prior seasons so switching to earlier seasons shows fresh watched badges.
+                    for (s in seasons) {
+                        if (s.id != selectedSeasonId) apiCache?.remove(cacheScope, "eps:$pageItemId:${s.id}")
+                    }
+                } else {
+                    for (target in currentSeasonUnwatched) {
+                        if (suspendRunCatching { client.setPlayed(userId, target.id, true) }.isSuccess) {
+                            succeeded += target.id
+                        }
+                    }
+                }
+                if (succeeded.isEmpty() && !nativeOk) {
+                    Toast.makeText(context, "Action failed", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                if (succeeded.isNotEmpty()) {
+                    patchEpisodesLocally(succeeded) { ud ->
+                        ud.copy(played = true, playbackPositionTicks = 0L, playedPercentage = null)
+                    }
+                }
+                val nextUnwatched = episodesAdapter.currentList.firstOrNull { it.userData?.played != true }
+                if (nextUnwatched != null) {
+                    primaryPlayable = nextUnwatched
+                    renderPrimaryPlayButton()
+                    apiCache?.write(cacheScope, "nextup:$pageItemId", BaseItemDto.serializer(), nextUnwatched)
+                }
+                onWatchStateChanged(ep.id, true, null)
+                Toast.makeText(context, "Marked watched up to here", Toast.LENGTH_SHORT).show()
+            } finally {
+                watchedBusy = false
+            }
+        }
     }
 
     private fun markEpisodesWatched(targets: List<BaseItemDto>, watched: Boolean, message: String) {
