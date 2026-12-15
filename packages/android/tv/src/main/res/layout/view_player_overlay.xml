@@ -433,6 +433,18 @@
                 android:textSize="13sp" />
 
             <ImageButton
+                android:id="@+id/player_btn_prev"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_tv_button"
+                android:contentDescription="Previous Episode"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_player_prev"
+                android:tint="@color/tv_button_text"
+                android:visibility="gone" />
+
+            <ImageButton
                 android:id="@+id/player_btn_play_pause"
                 android:layout_width="48dp"
                 android:layout_height="38dp"
@@ -442,6 +454,18 @@
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_player_pause"
                 android:tint="@color/tv_button_text" />
+
+            <ImageButton
+                android:id="@+id/player_btn_next"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_tv_button"
+                android:contentDescription="Next Episode"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_player_next"
+                android:tint="@color/tv_button_text"
+                android:visibility="gone" />
 
             <ImageButton
                 android:id="@+id/player_btn_audio"

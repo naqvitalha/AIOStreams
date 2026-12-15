@@ -108,9 +108,21 @@ class PlayerOverlayView(
             val pos = if (scrubbing) scrubTargetMs else lastState.positionMs
             updateSeekThumbPosition(pos, lastState.durationMs)
         }
+        binding.playerBtnPrev.setOnClickListener {
+            val prev = lastState.previousEpisode ?: return@setOnClickListener
+            val binge = controller.currentLaunch?.source?.aiostreams?.bingeGroup
+            cancelUpNext(dismissed = true)
+            onPlayEpisode(prev, false, binge)
+        }
         binding.playerBtnPlayPause.setOnClickListener {
             controller.togglePause()
             showControls(requestFocus = false)
+        }
+        binding.playerBtnNext.setOnClickListener {
+            val next = lastState.nextEpisode ?: return@setOnClickListener
+            val binge = controller.currentLaunch?.source?.aiostreams?.bingeGroup
+            cancelUpNext(dismissed = true)
+            onPlayEpisode(next, false, binge)
         }
         binding.playerBtnAudio.setOnClickListener { openAudioDialog() }
         binding.playerBtnSubs.setOnClickListener { openSubtitlesDialog() }
@@ -121,8 +133,17 @@ class PlayerOverlayView(
             autoHideJob?.cancel()
             onOpenStreamSwitcher()
         }
-        // Show Episodes immediately on TV episodes so the bottom bar doesn't jump 1s later.
-        binding.playerBtnEpisodes.isVisible = controller.currentLaunch?.item?.type == "Episode"
+        // Show Episodes and Prev/Next immediately on TV episodes so the bottom bar never jumps 1s later.
+        val isEpisode = controller.currentLaunch?.item?.type == "Episode"
+        binding.playerBtnEpisodes.isVisible = isEpisode
+        binding.playerBtnPrev.isVisible = isEpisode
+        binding.playerBtnNext.isVisible = isEpisode
+        binding.playerBtnPrev.isEnabled = false
+        binding.playerBtnPrev.isFocusable = false
+        binding.playerBtnPrev.alpha = 0.35f
+        binding.playerBtnNext.isEnabled = false
+        binding.playerBtnNext.isFocusable = false
+        binding.playerBtnNext.alpha = 0.35f
         binding.playerUpNextThumb.outlineProvider = ViewOutlineProvider.BACKGROUND
         binding.playerUpNextThumb.clipToOutline = true
         binding.playerBtnSkip.setOnClickListener {
@@ -382,6 +403,21 @@ class PlayerOverlayView(
         val showEpisodes = state.seasonEpisodes.size > 1 ||
             (controller.currentLaunch?.item?.type == "Episode" && state.seasonEpisodes.isEmpty())
         if (binding.playerBtnEpisodes.isVisible != showEpisodes) binding.playerBtnEpisodes.isVisible = showEpisodes
+        val showEpNav = controller.currentLaunch?.item?.type == "Episode" || state.seasonEpisodes.size > 1
+        if (binding.playerBtnPrev.isVisible != showEpNav) binding.playerBtnPrev.isVisible = showEpNav
+        if (binding.playerBtnNext.isVisible != showEpNav) binding.playerBtnNext.isVisible = showEpNav
+        val hasPrev = state.previousEpisode != null
+        if (binding.playerBtnPrev.isEnabled != hasPrev) {
+            binding.playerBtnPrev.isEnabled = hasPrev
+            binding.playerBtnPrev.isFocusable = hasPrev
+            binding.playerBtnPrev.alpha = if (hasPrev) 1f else 0.35f
+        }
+        val hasNext = state.nextEpisode != null
+        if (binding.playerBtnNext.isEnabled != hasNext) {
+            binding.playerBtnNext.isEnabled = hasNext
+            binding.playerBtnNext.isFocusable = hasNext
+            binding.playerBtnNext.alpha = if (hasNext) 1f else 0.35f
+        }
 
         val hasError = state.error != null
         val hadError = prev.error != null

@@ -118,6 +118,7 @@ data class NativePlaybackState(
     val autoSkipNotice: String? = null,
     val autoSkipNoticeId: Long = 0L,
     val seasonEpisodes: List<BaseItemDto> = emptyList(),
+    val previousEpisode: BaseItemDto? = null,
     val nextEpisode: BaseItemDto? = null,
 ) {
     companion object {
@@ -609,8 +610,13 @@ class NativePlayerController(
                             ?.items
                             .orEmpty()
                     if (loadGen.get() != gen) return@launch
+                    val prevEp = PlayerLogic.previousEpisodeIn(eps, req.item)
                     val nextEp = PlayerLogic.nextEpisodeIn(eps, req.item)
-                    _uiState.value = _uiState.value.copy(seasonEpisodes = eps, nextEpisode = nextEp)
+                    _uiState.value = _uiState.value.copy(
+                        seasonEpisodes = eps,
+                        previousEpisode = prevEp,
+                        nextEpisode = nextEp,
+                    )
                 }
             }
 

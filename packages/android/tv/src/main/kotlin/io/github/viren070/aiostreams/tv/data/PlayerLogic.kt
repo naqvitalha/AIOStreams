@@ -119,6 +119,12 @@ object PlayerLogic {
         return fmt.format(Date(nowEpochMs))
     }
 
+    /** Finds the previous episode before [current] in an ordered episode list. */
+    fun previousEpisodeIn(episodes: List<BaseItemDto>, current: BaseItemDto): BaseItemDto? {
+        val idx = episodes.indexOfFirst { it.id == current.id }
+        return if (idx > 0) episodes[idx - 1] else null
+    }
+
     /** Finds the next episode after [current] in an ordered episode list. */
     fun nextEpisodeIn(episodes: List<BaseItemDto>, current: BaseItemDto): BaseItemDto? {
         val idx = episodes.indexOfFirst { it.id == current.id }
