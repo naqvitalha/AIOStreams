@@ -301,8 +301,8 @@ object PlayerLogic {
         val linkSpeedBps = dbl("linkSpeed")
         if (linkSpeedBps != null && linkSpeedBps > 0.0) {
             val mbps = (linkSpeedBps * 8.0) / 1_000_000.0
-            val mbs = linkSpeedBps / (1024.0 * 1024.0)
-            rows += "Download" to String.format(Locale.US, "%.1f Mbps (%.1f MB/s)", mbps, mbs)
+            val mbs = linkSpeedBps / 1_000_000.0
+            rows += "Link speed" to String.format(Locale.US, "%.1f Mbps (%.1f MB/s)", mbps, mbs)
         }
 
         val javaMb = lng("javaHeap")?.let { it / (1024L * 1024L) }
