@@ -232,7 +232,7 @@ class TvVerticalLayoutManager(
             ?.takeIf { it != RecyclerView.NO_POSITION }
             ?: lm?.findFirstVisibleItemPosition()?.takeIf { it != RecyclerView.NO_POSITION }
         if (firstPos != null) {
-            val view = lm.findViewByPosition(firstPos)
+            val view = lm?.findViewByPosition(firstPos)
             if (view != null && view.isFocusable && view.visibility == View.VISIBLE) return view
         }
         for (i in 0 until rowCards.childCount) {
