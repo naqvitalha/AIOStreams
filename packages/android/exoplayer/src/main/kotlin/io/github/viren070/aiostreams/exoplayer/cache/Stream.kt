@@ -142,6 +142,7 @@ internal class Stream(
             put("cacheAhead", aheadBytes())
             rate()?.let { put("cacheAheadMs", (aheadBytes() / it * 1000).toLong()) }
             put("linkSpeed", meter.speed.toLong())
+            put("downloadedBytes", meter.totalBytes)
             // JSON has no NaN.
             ratioLocked().takeIf { it.isFinite() }?.let { put("linkRatio", it) }
         }
