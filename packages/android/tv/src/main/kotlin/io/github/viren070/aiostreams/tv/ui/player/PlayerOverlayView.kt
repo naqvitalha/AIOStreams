@@ -93,8 +93,6 @@ class PlayerOverlayView(
     private var lastQuickSkipUptime = 0L
     private var statsVisible = false
     private var statsJob: Job? = null
-    private var lastDownloadedBytes = -1L
-    private var lastStatsUptimeMs = 0L
 
     // Up Next state
     private var upNextDismissedForId: String? = null
@@ -914,8 +912,6 @@ class PlayerOverlayView(
         binding.playerStatsBox.isVisible = statsVisible
         statsJob?.cancel()
         statsJob = null
-        lastDownloadedBytes = -1L
-        lastStatsUptimeMs = 0L
         if (!statsVisible) return
         statsJob = overlayScope.launch {
             while (statsVisible) {
@@ -927,43 +923,7 @@ class PlayerOverlayView(
 
     private fun renderStatsRows() {
         val raw = controller.playbackStats()
-        val baseRows = if (raw != null) PlayerLogic.formatPlaybackStats(raw) else emptyList()
-        val rows = ArrayList<Pair<String, String>>(baseRows.size + 1)
-
-        // Live 1-second download rate directly from ExoPlayer's StreamCache byte counter (drops to 0 when idle).
-        val curBytes = (raw?.get("downloadedBytes") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull()
-        val nowUptime = SystemClock.elapsedRealtime()
-        val liveDownloadText = if (curBytes != null) {
-            val bytesPerSec = if (lastDownloadedBytes >= 0L && nowUptime > lastStatsUptimeMs && curBytes >= lastDownloadedBytes) {
-                ((curBytes - lastDownloadedBytes) * 1000.0) / (nowUptime - lastStatsUptimeMs)
-            } else {
-                0.0
-            }
-            lastDownloadedBytes = curBytes
-            lastStatsUptimeMs = nowUptime
-            when {
-                bytesPerSec <= 0.0 -> "0.0 Mbps (0.0 MB/s)"
-                bytesPerSec < 1_000_000.0 -> String.format(java.util.Locale.US, "%.0f KB/s", bytesPerSec / 1_000.0)
-                else -> String.format(
-                    java.util.Locale.US,
-                    "%.1f Mbps (%.1f MB/s)",
-                    (bytesPerSec * 8.0) / 1_000_000.0,
-                    bytesPerSec / 1_000_000.0,
-                )
-            }
-        } else {
-            null
-        }
-
-        for (row in baseRows) {
-            rows += row
-            if (row.first == "Buffer" && liveDownloadText != null) {
-                rows += "Download" to liveDownloadText
-            }
-        }
-        if (liveDownloadText != null && baseRows.isNotEmpty() && rows.none { it.first == "Download" }) {
-            rows += "Download" to liveDownloadText
-        }
+        val rows = if (raw != null) PlayerLogic.formatPlaybackStats(raw) else emptyList()
         val container = binding.playerStatsRows
         container.removeAllViews()
         val density = context.resources.displayMetrics.density

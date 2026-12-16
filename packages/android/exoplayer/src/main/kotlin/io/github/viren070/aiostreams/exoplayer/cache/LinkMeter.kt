@@ -6,8 +6,6 @@ import android.os.SystemClock
 internal class LinkMeter {
     var speed = 0.0
         private set
-    var totalBytes = 0L
-        private set
     private var bytes = 0L
     private var ns = 0L
     private var lastNs = 0L
@@ -18,7 +16,6 @@ internal class LinkMeter {
     }
 
     fun add(count: Int) {
-        if (count > 0) totalBytes += count
         val now = SystemClock.elapsedRealtimeNanos()
         if (lastNs != 0L) {
             bytes += count

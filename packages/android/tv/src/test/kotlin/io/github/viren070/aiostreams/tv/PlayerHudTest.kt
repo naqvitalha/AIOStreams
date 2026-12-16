@@ -144,11 +144,11 @@ class PlayerHudTest {
         }
         val map = PlayerLogic.formatPlaybackStats(raw).toMap()
         assertEquals("ExoPlayer", map["Engine"])
-        assertEquals("3840×2160 · 23.98 fps · HEVC", map["Video"])
-        assertEquals("Dolby Vision (P7 -> P8.1)", map["Color / HDR"])
-        assertEquals("E-AC3 Atmos · 6ch · 48 kHz", map["Audio"])
-        assertEquals("E-AC3 Atmos (Passthrough) · 6ch", map["Output"])
-        assertEquals("1200 rendered · 0 dropped", map["Frames"])
-        assertEquals("15.4s ahead", map["Buffer"])
+        assertEquals("HEVC 3840×2160 23.976 fps", map["Video"])
+        assertEquals("P7 -> P8.1", map["Plays as"])
+        assertEquals("E-AC-3 Atmos 6 ch 48 kHz", map["Audio"])
+        assertEquals("E-AC-3 Atmos passthrough", map["Output"])
+        assertEquals("1200 shown · 0 dropped", map["Frames"])
+        assertEquals("15.4 s", map["Buffered"])
     }
 }

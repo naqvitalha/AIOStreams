@@ -210,98 +210,171 @@ object PlayerLogic {
         return syncedPrefs[key]?.lowercase(Locale.US)?.takeIf { it in setOf("ask", "skip", "none") } ?: "ask"
     }
 
-    /** Formats ExoPlayer / mpv `engine.stats()` JSON into clean label-value rows for the TV stats card. */
+    /** Mirrors official AIOStreams `exo-stats.ts` formatting for ExoPlayer / mpv `engine.stats()` JSON. */
     fun formatPlaybackStats(stats: kotlinx.serialization.json.JsonObject): List<Pair<String, String>> {
         fun str(k: String): String? =
             (stats[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
         fun dbl(k: String): Double? =
             (stats[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
         fun lng(k: String): Long? = dbl(k)?.toLong()
-        fun shortMime(mime: String?): String? = mime?.substringAfter('/')?.uppercase(Locale.US)?.let {
-            when (it) {
-                "HEVC" -> "HEVC"
-                "AVC" -> "H.264"
-                "AV01" -> "AV1"
-                "DOLBY-VISION" -> "Dolby Vision"
-                "EAC3" -> "E-AC3"
-                "EAC3-JOC" -> "E-AC3 Atmos"
-                "AC3" -> "AC3"
-                "TRUE-HD" -> "TrueHD"
-                "VND.DTS" -> "DTS"
-                "VND.DTS.HD" -> "DTS-HD"
-                "RAW" -> "PCM"
-                else -> it
+        fun intList(k: String): List<Int> =
+            (stats[k] as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() }
+                .orEmpty()
+
+        fun formatBytes(bytes: Double): String = when {
+            bytes >= 1_000_000_000.0 -> String.format(Locale.US, "%.1f GB", bytes / 1_000_000_000.0)
+            bytes >= 1_000_000.0 -> String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
+            bytes >= 1_000.0 -> String.format(Locale.US, "%.0f KB", bytes / 1_000.0)
+            else -> "${bytes.toLong()} B"
+        }
+
+        fun codec(mime: String?): String = when (mime) {
+            "video/avc" -> "H.264"
+            "video/hevc" -> "HEVC"
+            "video/av01" -> "AV1"
+            "video/x-vnd.on2.vp9" -> "VP9"
+            "audio/mp4a-latm" -> "AAC"
+            "audio/ac3" -> "AC-3"
+            "audio/eac3" -> "E-AC-3"
+            "audio/eac3-joc" -> "E-AC-3 Atmos"
+            "audio/true-hd" -> "TrueHD"
+            "audio/vnd.dts" -> "DTS"
+            "audio/vnd.dts.hd" -> "DTS-HD"
+            "audio/vnd.dts.uhd;profile=p2" -> "DTS:X"
+            "audio/ac4" -> "AC-4"
+            "audio/opus" -> "Opus"
+            "audio/flac" -> "FLAC"
+            "audio/raw" -> "PCM"
+            null -> "?"
+            else -> mime.substringAfter('/')
+        }
+
+        fun profileOf(codecs: String?): String? {
+            if (codecs.isNullOrBlank()) return null
+            val parts = codecs.split('.')
+            val kind = parts.getOrNull(0).orEmpty()
+            val a = parts.getOrNull(1).orEmpty()
+            val b = parts.getOrNull(2).orEmpty()
+            return when {
+                kind in setOf("dvhe", "dvh1", "dav1", "dva1", "dvav") ->
+                    "Dolby Vision profile ${a.toIntOrNull() ?: a}, level ${b.toIntOrNull() ?: b}"
+                kind == "hvc1" || kind == "hev1" -> when (a.replace(Regex("^[A-C]"), "")) {
+                    "1" -> "Main"
+                    "2" -> "Main 10"
+                    "3" -> "Main Still"
+                    else -> null
+                }
+                kind == "avc1" || kind == "avc3" -> when (a.take(2).uppercase(Locale.US)) {
+                    "42" -> "Baseline"
+                    "4D" -> "Main"
+                    "64" -> "High"
+                    "6E" -> "High 10"
+                    else -> null
+                }
+                else -> null
             }
         }
 
-        val rows = ArrayList<Pair<String, String>>(9)
+        fun rateSuffix(bits: Double?): String =
+            if (bits != null && bits > 0.0) String.format(Locale.US, " · %.1f Mbps", bits / 1_000_000.0) else ""
+
+        val rows = ArrayList<Pair<String, String>>(12)
         str("engine")?.let { eng ->
             rows += "Engine" to if (eng.equals("mpv", ignoreCase = true)) "mpv" else "ExoPlayer"
         }
 
-        val w = lng("width")
-        val h = lng("height")
-        val fps = dbl("frameRate")?.takeIf { it > 0.0 }
-        val vCodec = shortMime(str("videoMime"))
-        val vBitrate = lng("videoBitrate")?.takeIf { it > 0L }
-        val videoParts = listOfNotNull(
-            if (w != null && h != null && w > 0 && h > 0) "${w}×${h}" else null,
-            fps?.let { String.format(Locale.US, "%.2f fps", it).replace(".00 fps", " fps") },
-            vCodec,
-            vBitrate?.let { String.format(Locale.US, "%.1f Mbps", it / 1_000_000.0) },
-        )
-        if (videoParts.isNotEmpty()) rows += "Video" to videoParts.joinToString(" · ")
+        val videoMime = str("videoMime")
+        if (videoMime != null) {
+            val fps = dbl("frameRate")
+            val profile = profileOf(str("dolbyVisionCodecs") ?: str("videoCodecs"))
+            val vision = profile?.startsWith("Dolby") == true
+            val profTag = if (profile != null && !vision) " $profile" else ""
+            val fpsTag = if (fps != null && fps > 0.0) String.format(Locale.US, " %.3f fps", fps) else ""
+            rows += "Video" to "${codec(videoMime)}$profTag ${lng("width") ?: "?"}×${lng("height") ?: "?"}$fpsTag${rateSuffix(dbl("videoBitrate"))}"
 
-        val dvRoute = str("dolbyVisionRoute")
-        val dvCodecs = str("dolbyVisionCodecs")
-        val transfer = lng("colorTransfer")?.toInt()
-        val space = lng("colorSpace")?.toInt()
-        val hdrText = when {
-            dvRoute != null -> "Dolby Vision ($dvRoute)"
-            dvCodecs != null -> "Dolby Vision ($dvCodecs)"
-            transfer == 6 -> if (space == 6) "HDR10 · BT.2020" else "HDR10 (PQ)"
-            transfer == 7 -> if (space == 6) "HLG · BT.2020" else "HLG"
-            space == 6 -> "BT.2020"
-            transfer != null && transfer > 0 -> "SDR"
-            else -> null
-        }
-        if (hdrText != null) rows += "Color / HDR" to hdrText
-
-        str("videoDecoder")?.let { dec -> rows += "Decoder" to dec }
-
-        val aCodec = shortMime(str("audioMime"))
-        val ch = lng("channels")?.takeIf { it > 0L }
-        val sr = lng("sampleRate")?.takeIf { it > 0L }
-        val audioParts = listOfNotNull(
-            aCodec,
-            ch?.let { "${it}ch" },
-            sr?.let { "${it / 1000} kHz" },
-        )
-        if (audioParts.isNotEmpty()) rows += "Audio" to audioParts.joinToString(" · ")
-
-        val outMime = shortMime(str("outputMime"))
-        val outCh = lng("outputChannels")?.takeIf { it > 0L }
-        if (outMime != null) {
-            val mode = if (outMime == "PCM") "Decode" else "Passthrough"
-            val chText = outCh?.let { " · ${it}ch" }.orEmpty()
-            rows += "Output" to "$outMime ($mode)$chText"
+            val transfer = when (lng("colorTransfer")?.toInt()) {
+                6 -> "HDR10 (PQ)"
+                7 -> "HLG"
+                else -> if (vision) null else "SDR"
+            }
+            val colour = listOfNotNull(
+                if (vision) profile else null,
+                transfer,
+                if (lng("colorSpace")?.toInt() == 6) "BT.2020" else null,
+            ).joinToString(" · ")
+            if (colour.isNotEmpty()) rows += "Colour" to colour
+            rows += "Decoder" to (str("videoDecoder") ?: "none")
+            str("dolbyVisionRoute")?.let { rows += "Plays as" to it }
+            str("upscaling")?.let { rows += "Upscaling" to it }
         }
 
-        val rendered = lng("renderedFrames")
-        val dropped = lng("droppedFrames")
-        if (rendered != null || dropped != null) {
-            rows += "Frames" to "${rendered ?: 0} rendered · ${dropped ?: 0} dropped"
+        val hdrNames = intList("hdrTypes").mapNotNull {
+            when (it) {
+                1 -> "Dolby Vision"
+                2 -> "HDR10"
+                3 -> "HLG"
+                4 -> "HDR10+"
+                else -> null
+            }
+        }
+        if (stats.containsKey("hdrTypes")) {
+            rows += "Display" to if (hdrNames.isNotEmpty()) hdrNames.joinToString(", ") else "SDR"
         }
 
-        val bufMs = lng("bufferedMs")
-        if (bufMs != null && bufMs >= 0L) {
-            rows += "Buffer" to String.format(Locale.US, "%.1fs ahead", bufMs / 1000.0)
+        val audioMime = str("audioMime")
+        if (audioMime != null) {
+            val hz = dbl("sampleRate")
+            val hzTag = if (hz != null && hz > 0.0) " ${hz / 1000.0} kHz".replace(".0 kHz", " kHz") else ""
+            rows += "Audio" to "${codec(audioMime)} ${lng("channels") ?: "?"} ch$hzTag${rateSuffix(dbl("audioBitrate"))}"
+            rows += "Audio dec" to (str("audioDecoder") ?: "passthrough")
+            val output = str("outputMime")
+            val outCh = lng("outputChannels") ?: 0L
+            val inCh = lng("channels") ?: 0L
+            when {
+                output == "audio/raw" -> {
+                    val mix = if (inCh > outCh) ", mixed from $inCh" else ""
+                    rows += "Output" to "PCM $outCh ch$mix"
+                }
+                output == "audio/ac3" && audioMime != output -> rows += "Output" to "AC-3 $outCh ch, re-encoded"
+                output != null -> rows += "Output" to "${codec(output)} passthrough"
+            }
         }
 
-        val javaMb = lng("javaHeap")?.let { it / (1024L * 1024L) }
-        val nativeMb = lng("nativeHeap")?.let { it / (1024L * 1024L) }
-        if (javaMb != null && nativeMb != null) {
-            rows += "Memory" to "Java ${javaMb} MB · Native ${nativeMb} MB"
+        dbl("bufferedMs")?.let { buf ->
+            rows += "Buffered" to String.format(Locale.US, "%.1f s", buf / 1000.0)
+        }
+
+        val ahead = dbl("cacheAhead")
+        if (ahead != null) {
+            val behindMs = dbl("cacheBehindMs")
+            val aheadMs = dbl("cacheAheadMs")
+            val cacheBytes = dbl("cacheBytes")
+            val cacheBudget = dbl("cacheBudget")
+            val speed = dbl("linkSpeed") ?: 0.0
+            val ratio = dbl("linkRatio")
+            val parts = ArrayList<String>(4)
+            if (behindMs != null) parts += "${kotlin.math.round(behindMs / 1000.0).toLong()} s behind"
+            parts += if (aheadMs != null) "${kotlin.math.round(aheadMs / 1000.0).toLong()} s ahead" else "${formatBytes(ahead)} ahead"
+            if (cacheBytes != null && cacheBudget != null) {
+                parts += "${formatBytes(cacheBytes)} of ${formatBytes(cacheBudget)}"
+            }
+            if (speed > 0.0) {
+                val ratioText = if (ratio != null && ratio > 0.0) String.format(Locale.US, " (%.1f×)", ratio) else ""
+                parts += "link ${formatBytes(speed)}/s$ratioText"
+            }
+            rows += "Cache" to parts.joinToString(" · ")
+        }
+
+        val shown = lng("renderedFrames")
+        if (shown != null) {
+            rows += "Frames" to "$shown shown · ${lng("droppedFrames") ?: 0} dropped"
+        }
+
+        val javaHeap = dbl("javaHeap")
+        val nativeHeap = dbl("nativeHeap")
+        if (javaHeap != null && nativeHeap != null) {
+            rows += "Memory" to "Java ${formatBytes(javaHeap)} · native ${formatBytes(nativeHeap)}"
         }
 
         return rows

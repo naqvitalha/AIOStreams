@@ -71,7 +71,7 @@
     <!-- Floating Playback Statistics card (top-left, non-focusable, toggled from Speed/Options menu) -->
     <LinearLayout
         android:id="@+id/player_stats_box"
-        android:layout_width="360dp"
+        android:layout_width="440dp"
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
         android:layout_marginStart="36dp"
