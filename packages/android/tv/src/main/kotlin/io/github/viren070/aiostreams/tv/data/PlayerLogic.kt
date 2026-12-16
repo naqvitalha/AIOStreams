@@ -351,19 +351,20 @@ object PlayerLogic {
             val aheadMs = dbl("cacheAheadMs")
             val cacheBytes = dbl("cacheBytes")
             val cacheBudget = dbl("cacheBudget")
-            val speed = dbl("linkSpeed") ?: 0.0
-            val ratio = dbl("linkRatio")
-            val parts = ArrayList<String>(4)
+            val parts = ArrayList<String>(3)
             if (behindMs != null) parts += "${kotlin.math.round(behindMs / 1000.0).toLong()} s behind"
             parts += if (aheadMs != null) "${kotlin.math.round(aheadMs / 1000.0).toLong()} s ahead" else "${formatBytes(ahead)} ahead"
             if (cacheBytes != null && cacheBudget != null) {
-                parts += "${formatBytes(cacheBytes)} of ${formatBytes(cacheBudget)}"
-            }
-            if (speed > 0.0) {
-                val ratioText = if (ratio != null && ratio > 0.0) String.format(Locale.US, " (%.1f×)", ratio) else ""
-                parts += "link ${formatBytes(speed)}/s$ratioText"
+                parts += "${formatBytes(cacheBytes)} / ${formatBytes(cacheBudget)}"
             }
             rows += "Cache" to parts.joinToString(" · ")
+        }
+
+        val speed = dbl("linkSpeed")
+        if (speed != null && speed > 0.0) {
+            val ratio = dbl("linkRatio")
+            val ratioText = if (ratio != null && ratio > 0.0) String.format(Locale.US, " (%.1f×)", ratio) else ""
+            rows += "Link speed" to "${formatBytes(speed)}/s$ratioText"
         }
 
         val shown = lng("renderedFrames")

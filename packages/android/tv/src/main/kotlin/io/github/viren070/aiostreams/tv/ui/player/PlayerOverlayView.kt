@@ -965,7 +965,7 @@ class PlayerOverlayView(
                 textSize = 12f
                 typeface = Typeface.MONOSPACE
                 gravity = Gravity.END
-                maxLines = 1
+                maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
