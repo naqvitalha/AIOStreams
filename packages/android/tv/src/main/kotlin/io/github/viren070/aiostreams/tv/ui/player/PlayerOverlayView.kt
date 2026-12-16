@@ -942,7 +942,7 @@ class PlayerOverlayView(
             lastDownloadedBytes = curBytes
             lastStatsUptimeMs = nowUptime
             when {
-                bytesPerSec <= 0.0 -> "0.0 MB/s"
+                bytesPerSec <= 0.0 -> "0.0 Mbps (0.0 MB/s)"
                 bytesPerSec < 1_000_000.0 -> String.format(java.util.Locale.US, "%.0f KB/s", bytesPerSec / 1_000.0)
                 else -> String.format(
                     java.util.Locale.US,
