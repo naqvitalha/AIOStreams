@@ -7,7 +7,6 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.github.viren070.aiostreams.tv.R
-import kotlin.math.abs
 
 /**
  * Horizontal TV row LayoutManager that:
@@ -222,29 +221,24 @@ class TvVerticalLayoutManager(
         }
         val targetCards = targetRow.findViewById<RecyclerView>(R.id.row_cards)
         if (targetCards != null && targetCards.childCount > 0) {
-            return closestFocusableChild(targetCards, focused) ?: focused
+            return firstVisibleFocusableChild(targetCards) ?: focused
         }
         return super.onInterceptFocusSearch(focused, direction)
     }
 
-    private fun closestFocusableChild(rowCards: RecyclerView, from: View): View? {
-        val fromLoc = IntArray(2)
-        from.getLocationOnScreen(fromLoc)
-        val fromCenterX = fromLoc[0] + from.width / 2
-        val childLoc = IntArray(2)
-        var best: View? = null
-        var bestDist = Int.MAX_VALUE
+    private fun firstVisibleFocusableChild(rowCards: RecyclerView): View? {
+        val lm = rowCards.layoutManager as? LinearLayoutManager
+        val firstPos = lm?.findFirstCompletelyVisibleItemPosition()
+            ?.takeIf { it != RecyclerView.NO_POSITION }
+            ?: lm?.findFirstVisibleItemPosition()?.takeIf { it != RecyclerView.NO_POSITION }
+        if (firstPos != null) {
+            val view = lm.findViewByPosition(firstPos)
+            if (view != null && view.isFocusable && view.visibility == View.VISIBLE) return view
+        }
         for (i in 0 until rowCards.childCount) {
             val child = rowCards.getChildAt(i) ?: continue
-            if (!child.isFocusable || child.visibility != View.VISIBLE) continue
-            child.getLocationOnScreen(childLoc)
-            val centerX = childLoc[0] + child.width / 2
-            val dist = abs(centerX - fromCenterX)
-            if (dist < bestDist) {
-                bestDist = dist
-                best = child
-            }
+            if (child.isFocusable && child.visibility == View.VISIBLE) return child
         }
-        return best
+        return null
     }
 }

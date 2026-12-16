@@ -205,12 +205,14 @@ class TvShellView(
                 when (val lm = parentRv.layoutManager) {
                     is GridLayoutManager -> {
                         if (pos % lm.spanCount > 0) return false
-                        openRail()
+                        // Holding Left stops at column 0; releasing and tapping Left opens the side menu.
+                        if (event.repeatCount == 0) openRail()
                         return true
                     }
                     is LinearLayoutManager -> if (lm.orientation == RecyclerView.HORIZONTAL) {
                         if (pos > 0) return false
-                        openRail()
+                        // Holding Left stops at item 0; releasing and tapping Left opens the side menu.
+                        if (event.repeatCount == 0) openRail()
                         return true
                     }
                 }
@@ -218,7 +220,7 @@ class TvShellView(
         }
         val nextLeft = FocusFinder.getInstance().findNextFocus(binding.shellContent, focused, View.FOCUS_LEFT)
         if (nextLeft == null || nextLeft === focused) {
-            openRail()
+            if (event.repeatCount == 0) openRail()
             return true
         }
         return false
