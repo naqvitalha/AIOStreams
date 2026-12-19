@@ -706,6 +706,7 @@ class ItemDetailsView(
     }
 
     private fun triggerPrimaryPrefetch(target: BaseItemDto) {
+        if (!StreamPrefetchCache.PREFETCH_ENABLED) return
         prefetchedPrimaryId = target.id
         binding.detailsPrefetchStatus.text = ""
         if (prefetchCache.peek(target.id) != null) return

@@ -122,12 +122,35 @@ class DetailsAndPrefetchTest {
                     PlaybackInfoResponse(mediaSources = listOf(MediaSourceDto(id = "s-$id")))
                 },
                 scope = scope,
+                prefetchEnabled = true,
             )
             cache.prefetch("m1")
             delay(20L)
             cache.clear()
             gate.complete(Unit)
             delay(30L)
+            assertNull(cache.peek("m1"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun prefetchDoesNothingWhenDisabledByFlag() = runBlocking {
+        val calls = AtomicInteger(0)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val cache = StreamPrefetchCache(
+                fetcher = { id, _ ->
+                    calls.incrementAndGet()
+                    PlaybackInfoResponse(mediaSources = listOf(MediaSourceDto(id = "s-$id")))
+                },
+                scope = scope,
+                prefetchEnabled = false,
+            )
+            cache.prefetch("m1")
+            delay(30L)
+            assertEquals(0, calls.get())
             assertNull(cache.peek("m1"))
         } finally {
             scope.cancel()

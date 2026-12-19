@@ -30,6 +30,7 @@ class StreamPrefetchCache(
     private val fetcher: suspend (itemId: String, forceRefresh: Boolean) -> PlaybackInfoResponse,
     private val scope: CoroutineScope,
     private val clockMs: () -> Long = System::currentTimeMillis,
+    private val prefetchEnabled: Boolean = PREFETCH_ENABLED,
 ) {
     constructor(
         client: JellyfinClient,
@@ -72,7 +73,7 @@ class StreamPrefetchCache(
 
     /** Fire-and-forget speculative prefetch; capped at MAX_SPECULATIVE concurrent requests. */
     fun prefetch(itemId: String) {
-        if (itemId.isBlank() || peek(itemId) != null) return
+        if (!prefetchEnabled || itemId.isBlank() || peek(itemId) != null) return
         val deferred = getOrCreateDeferred(itemId, forceRefresh = false, speculative = true)
         deferred.start()
     }
@@ -150,6 +151,8 @@ class StreamPrefetchCache(
     }
 
     companion object {
+        /** Global kill-switch for speculative background stream preloading across Details and Player. */
+        const val PREFETCH_ENABLED: Boolean = false
         const val TTL_MS: Long = 3 * 60_000L
         private const val MAX_ENTRIES = 8
         const val MAX_SPECULATIVE = 2
