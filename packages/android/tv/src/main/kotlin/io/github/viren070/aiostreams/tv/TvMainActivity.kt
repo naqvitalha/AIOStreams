@@ -53,6 +53,7 @@ class TvMainActivity : ComponentActivity() {
     private var playerOverlay: PlayerOverlayView? = null
     private var playerStreamPicker: StreamPickerView? = null
     private var playbackReturnFocus: WeakReference<View>? = null
+    private var switchingEpisodeInPlayer = false
     private lateinit var oledScreensaver: OledScreensaverOverlay
     private var screensaverJob: Job? = null
     private var lastPlaybackActivelyPlaying = false
@@ -247,7 +248,10 @@ class TvMainActivity : ComponentActivity() {
     }
 
     private fun startPlayback(request: PlaybackLaunchRequest) {
-        playbackReturnFocus = WeakReference(currentFocus)
+        switchingEpisodeInPlayer = false
+        if (playbackReturnFocus == null) {
+            playbackReturnFocus = WeakReference(currentFocus)
+        }
         binding.uiContainer.visibility = View.INVISIBLE
         teardownPlayerOverlay()
 
@@ -259,14 +263,35 @@ class TvMainActivity : ComponentActivity() {
             onOpenStreamSwitcher = ::openPlayerStreamPicker,
             onPlayEpisode = { nextEp, markFinished, bingeGroup ->
                 val shell = activeScreen as? TvShellView ?: return@PlayerOverlayView
+                switchingEpisodeInPlayer = true
                 if (markFinished) {
                     playerController.markFinishedAndStop(notifyStopped = true)
                 } else {
                     playerController.stop(notifyStopped = true)
                 }
-                shell.playEpisodeFromPlayer(nextEp, bingeGroup)
+                playerOverlay?.showEpisodeLoading(nextEp)
+                shell.playEpisodeFromPlayer(nextEp, bingeGroup) {
+                    // Fallback to Stream Picker if no playable stream was auto-picked: reveal shell UI cleanly.
+                    switchingEpisodeInPlayer = false
+                    teardownPlayerOverlay()
+                    binding.uiContainer.visibility = View.VISIBLE
+                }
             },
-            onRequestClose = { playerController.stop() },
+            onRequestClose = {
+                if (switchingEpisodeInPlayer) {
+                    switchingEpisodeInPlayer = false
+                    (activeScreen as? TvShellView)?.cancelAutoPlay()
+                    teardownPlayerOverlay()
+                    binding.uiContainer.visibility = View.VISIBLE
+                    val saved = playbackReturnFocus?.get()?.takeIf { it.isAttachedToWindow }
+                    playbackReturnFocus = null
+                    if (saved?.requestFocus() != true) {
+                        (activeScreen as? TvShellView)?.focusAfterPlayback()
+                    }
+                } else {
+                    playerController.stop()
+                }
+            },
         )
         playerOverlay = overlay
         binding.root.addView(overlay.binding.root)
@@ -320,10 +345,13 @@ class TvMainActivity : ComponentActivity() {
     }
 
     private fun exitPlaybackUi(itemId: String, positionMs: Long, durationMs: Long, finished: Boolean) {
-        teardownPlayerOverlay()
-        binding.uiContainer.visibility = View.VISIBLE
         val shell = activeScreen as? TvShellView
         shell?.onPlaybackStopped(itemId, positionMs, durationMs, finished)
+        if (switchingEpisodeInPlayer) {
+            return
+        }
+        teardownPlayerOverlay()
+        binding.uiContainer.visibility = View.VISIBLE
         val saved = playbackReturnFocus?.get()?.takeIf { it.isAttachedToWindow }
         playbackReturnFocus = null
         if (saved?.requestFocus() != true) {

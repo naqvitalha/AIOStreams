@@ -444,8 +444,17 @@ class TvShellView(
         )
     }
 
+    fun cancelAutoPlay() {
+        autoPlayJob?.cancel()
+        autoPlayJob = null
+    }
+
     /** Plays next/selected episode directly from player, preferring matching bingeGroup before falling back to first. */
-    fun playEpisodeFromPlayer(episode: BaseItemDto, bingeGroup: String?) {
+    fun playEpisodeFromPlayer(
+        episode: BaseItemDto,
+        bingeGroup: String?,
+        onFallbackToPicker: (() -> Unit)? = null,
+    ) {
         autoPlayJob?.cancel()
         val cached = prefetchCache.peek(episode.id)
         if (cached != null) {
@@ -456,7 +465,6 @@ class TvShellView(
                 return
             }
         }
-        Toast.makeText(context, "Loading ${episode.episodeSubtitle ?: episode.displayTitle}…", Toast.LENGTH_SHORT).show()
         autoPlayJob = shellScope.launch {
             val info = suspendRunCatching { prefetchCache.getOrFetch(episode.id, forceRefresh = false) }.getOrNull()
             val sources = StreamSelection.playableSources(info)
@@ -464,6 +472,7 @@ class TvShellView(
             if (chosen != null) {
                 launchPlayback(episode, chosen, sources, info?.playSessionId, startMs = 0L)
             } else {
+                onFallbackToPicker?.invoke()
                 openStreamPicker(episode, startMs = 0L, autoPickSingle = false)
             }
         }

@@ -151,8 +151,8 @@ class StreamPrefetchCache(
     }
 
     companion object {
-        /** Global kill-switch for speculative background stream preloading across Details and Player. */
-        const val PREFETCH_ENABLED: Boolean = false
+        /** Global kill-switch for targeted stream preloading (Movies, Continue/Next Up, and Next Episode). */
+        const val PREFETCH_ENABLED: Boolean = true
         const val TTL_MS: Long = 3 * 60_000L
         private const val MAX_ENTRIES = 8
         const val MAX_SPECULATIVE = 2

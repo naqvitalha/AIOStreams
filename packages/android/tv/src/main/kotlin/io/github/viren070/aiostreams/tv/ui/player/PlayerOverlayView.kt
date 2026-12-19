@@ -331,6 +331,29 @@ class PlayerOverlayView(
         return true
     }
 
+    /** Keeps the dark player screen up with title + spinner while fetching streams for the next/prev episode. */
+    fun showEpisodeLoading(episode: BaseItemDto) {
+        cancelScrub()
+        cancelUpNext(dismissed = false)
+        activeDialog?.dismiss()
+        activeDialog = null
+        binding.playerOverlayRoot.setBackgroundColor(android.graphics.Color.BLACK)
+        binding.playerTitle.text = episode.seriesName?.takeIf { it.isNotBlank() } ?: episode.displayTitle
+        val sub = episode.episodeSubtitle.orEmpty()
+        binding.playerSubtitle.text = sub
+        binding.playerSubtitle.isVisible = sub.isNotEmpty()
+        binding.playerTopBar.isVisible = true
+        binding.playerBottomBar.isVisible = false
+        binding.playerPauseBadge.isVisible = false
+        binding.playerBtnSkip.isVisible = false
+        binding.playerErrorBox.isVisible = false
+        binding.playerBufferingBox.isVisible = true
+        binding.playerStatusText.text = "Finding stream…"
+        binding.playerStatusText.isVisible = true
+        controlsVisible = false
+        focusHiddenFallback()
+    }
+
     fun onStreamPickerClosed() {
         if (lastState.error != null) {
             binding.playerErrStreams.requestFocus()

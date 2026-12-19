@@ -512,13 +512,9 @@ class ItemDetailsView(
         }
     }
 
-    private fun onEpisodeFocused(ep: BaseItemDto) {
-        // Smart prefetch focused episode streams after 600ms dwell so fast D-pad scrolling never starves artwork.
+    private fun onEpisodeFocused(@Suppress("UNUSED_PARAMETER") ep: BaseItemDto) {
+        // Hover prefetching on episode cards is intentionally disabled; only primary Play/Next Up prefetches.
         episodePrefetchJob?.cancel()
-        episodePrefetchJob = screenScope.launch {
-            delay(600L)
-            prefetchCache.prefetch(ep.id)
-        }
     }
 
     private fun showEpisodeMenu(ep: BaseItemDto, anchor: View) {
