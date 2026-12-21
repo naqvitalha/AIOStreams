@@ -273,6 +273,12 @@ class TvShellView(
         }
     }
 
+    fun onForeground() {
+        if (activeTab == NavTab.HOME && activeDetails == null && activePicker == null) {
+            homeScreen.refreshIfStale()
+        }
+    }
+
     fun onPlaybackStopped(itemId: String, positionMs: Long, durationMs: Long, finished: Boolean) {
         activeDetails?.applyPlaybackStopped(itemId, positionMs, durationMs, finished)
         homeScreen.applyPlaybackStopped(itemId, positionMs, durationMs, finished)
@@ -559,6 +565,7 @@ class TvShellView(
                 homeScreen.restoreScrollPosition()
                 homeScreen.setSuppressScrollOnFocus(false)
             }
+            if (activeTab == NavTab.HOME) homeScreen.refreshIfStale()
         }
     }
 
@@ -575,6 +582,7 @@ class TvShellView(
         closeAllDetails()
         if (activeTab == tab && (tab == NavTab.HOME || secondaryScreen != null)) {
             focusActiveTabContent()
+            if (tab == NavTab.HOME) homeScreen.refreshIfStale()
             return
         }
         railReturnFocus = null
@@ -589,6 +597,7 @@ class TvShellView(
         if (tab == NavTab.HOME) {
             homeScreen.binding.root.visibility = View.VISIBLE
             homeScreen.focusCurrentContent()
+            homeScreen.refreshIfStale()
             return
         }
         homeScreen.binding.root.visibility = View.GONE

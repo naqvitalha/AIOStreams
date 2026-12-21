@@ -2,6 +2,7 @@ package io.github.viren070.aiostreams.tv.ui.home
 
 import android.app.Dialog
 import android.content.Context
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -54,6 +55,8 @@ class HomeScreenView(
 
     private var heroImageJob: Job? = null
     private var heroDetailJob: Job? = null
+    private var refreshJob: Job? = null
+    private var lastRefreshUptimeMs = 0L
     private var activeDialog: Dialog? = null
     private var lastHeroId: String? = null
     private var lastBackdropUrl: String? = null
@@ -227,6 +230,35 @@ class HomeScreenView(
         }
     }
 
+    /** Silently refreshes Home rows (Continue Watching, Upcoming, catalogs) if >= 5 min since last refresh. */
+    fun refreshIfStale() {
+        val now = SystemClock.elapsedRealtime()
+        if (lastRefreshUptimeMs == 0L || now - lastRefreshUptimeMs < HOME_REFRESH_TTL_MS) return
+        if (refreshJob?.isActive == true) return
+        lastRefreshUptimeMs = now
+        refreshJob = screenScope.launch {
+            val fresh = repo.loadInitialRows()
+            if (fresh.isEmpty()) return@launch
+            mergeFreshRows(fresh)
+            drainCatalogQueue()
+        }
+    }
+
+    private fun mergeFreshRows(fresh: List<HomeRow>) {
+        val existingById = rows.associateBy { it.id }
+        val merged = fresh.map { row ->
+            val prev = existingById[row.id]
+            if (row.parentId != null && prev != null && prev.items.isNotEmpty()) {
+                row.copy(items = prev.items, totalCount = prev.totalCount, loading = false, loadedOnce = false)
+            } else {
+                row
+            }
+        }
+        rows.clear()
+        rows.addAll(merged)
+        publishRows()
+    }
+
     fun destroy() {
         activeDialog?.dismiss()
         activeDialog = null
@@ -259,6 +291,7 @@ class HomeScreenView(
             }
 
             // Phase 2: Revalidate from network in background and smoothly patch any diffs.
+            lastRefreshUptimeMs = SystemClock.elapsedRealtime()
             val fresh = repo.loadInitialRows()
             binding.homeLoading.visibility = View.GONE
             if (fresh.isEmpty() && rows.isEmpty()) {
@@ -266,18 +299,7 @@ class HomeScreenView(
                 return@launch
             }
             if (fresh.isNotEmpty()) {
-                val existingById = rows.associateBy { it.id }
-                val merged = fresh.map { row ->
-                    val prev = existingById[row.id]
-                    if (row.parentId != null && prev != null && prev.items.isNotEmpty()) {
-                        row.copy(items = prev.items, totalCount = prev.totalCount, loading = false, loadedOnce = false)
-                    } else {
-                        row
-                    }
-                }
-                rows.clear()
-                rows.addAll(merged)
-                publishRows()
+                mergeFreshRows(fresh)
             }
             drainCatalogQueue()
             if (lastHeroId == null) {
@@ -651,5 +673,6 @@ class HomeScreenView(
 
     private companion object {
         const val MAX_CONCURRENT_CATALOGS = 4
+        const val HOME_REFRESH_TTL_MS = 5 * 60_000L
     }
 }

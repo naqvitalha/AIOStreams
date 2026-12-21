@@ -174,6 +174,9 @@ class TvMainActivity : ComponentActivity() {
         if (ready != null) {
             playerController.flushPendingStops(ready.client, ready.user.id)
         }
+        if (!playerController.isActive) {
+            (activeScreen as? TvShellView)?.onForeground()
+        }
         resetScreensaverTimer()
     }
 
