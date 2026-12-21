@@ -584,7 +584,7 @@ class NativePlayerController(
                     .getOrDefault(emptyList())
                 if (loadGen.get() != gen || segs.isEmpty()) return@launch
                 val cur = _uiState.value
-                val prompts = PlayerLogic.buildSkipPrompts(segs, cur.chapters, cur.durationMs, req.syncedPrefs)
+                val prompts = PlayerLogic.buildSkipPrompts(segs, req.syncedPrefs)
                 val active = PlayerLogic.activeSkipAt(prompts, cur.positionMs)
                 _uiState.value = cur.copy(segments = segs, skipPrompts = prompts, activeSkip = active)
                 engine?.setSkips(PlayerLogic.toEngineSkips(prompts))
@@ -787,11 +787,7 @@ class NativePlayerController(
 
             if (nonPositionChanged || posChangedEnough) {
                 lastPositionEmitSec = posSec
-                val updatedPrompts = if (nextDur != cur.durationMs && cur.segments.isEmpty() && cur.chapters.isNotEmpty()) {
-                    PlayerLogic.buildSkipPrompts(emptyList(), cur.chapters, nextDur, currentRequest?.syncedPrefs.orEmpty())
-                } else {
-                    cur.skipPrompts
-                }
+                val updatedPrompts = cur.skipPrompts
                 val activeSkip = PlayerLogic.activeSkipAt(updatedPrompts, nextPos)
                 val skipIsEndingOutro = activeSkip?.type.equals("Outro", ignoreCase = true) && cur.nextEpisode != null
                 val autoSkipIntro = TvSettingsStore.shouldAutoSkipIntro(
@@ -861,17 +857,7 @@ class NativePlayerController(
 
         override fun onChapters(chapters: List<PlayerChapter>) = runOnMain {
             if (loadGen.get() != gen || !isActive) return@runOnMain
-            val cur = _uiState.value
-            val req = currentRequest
-            val prompts = if (cur.segments.isEmpty() && req != null) {
-                PlayerLogic.buildSkipPrompts(emptyList(), chapters, cur.durationMs, req.syncedPrefs)
-            } else {
-                cur.skipPrompts
-            }
-            _uiState.value = cur.copy(chapters = chapters, skipPrompts = prompts)
-            if (cur.segments.isEmpty() && prompts.isNotEmpty()) {
-                engine?.setSkips(PlayerLogic.toEngineSkips(prompts))
-            }
+            _uiState.value = _uiState.value.copy(chapters = chapters)
         }
 
         override fun onEvent(name: String) = runOnMain {

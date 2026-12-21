@@ -26,14 +26,14 @@ class PlayerHudTest {
     )
 
     @Test
-    fun skipPromptsRespectServerSegmentsChaptersFallbackAndSyncedPrefs() {
+    fun skipPromptsRespectServerSegmentsAndSyncedPrefs() {
         val segs = listOf(
             MediaSegmentDto(id = "s1", type = "Intro", startTicks = 10_000L * 10_000L, endTicks = 90_000L * 10_000L),
             MediaSegmentDto(id = "s2", type = "Recap", startTicks = 0L, endTicks = 10_000L * 10_000L),
             MediaSegmentDto(id = "s3", type = "Outro", startTicks = 2_400_000L * 10_000L, endTicks = 2_520_000L * 10_000L),
         )
         val prefs = mapOf("segmentIntro" to "skip", "segmentRecap" to "none", "segmentOutro" to "ask")
-        val prompts = PlayerLogic.buildSkipPrompts(segs, emptyList(), 2_520_000L, prefs)
+        val prompts = PlayerLogic.buildSkipPrompts(segs, prefs)
         assertEquals(2, prompts.size)
         assertEquals("Skip Intro", prompts[0].label)
         assertTrue(prompts[0].autoSkip)
@@ -42,15 +42,6 @@ class PlayerHudTest {
 
         assertEquals("Intro", PlayerLogic.activeSkipAt(prompts, 45_000L)?.type)
         assertNull(PlayerLogic.activeSkipAt(prompts, 95_000L))
-
-        // Chapter fallback when server sends no segments
-        val chapters = listOf(
-            PlayerChapter("Opening Credits", 0.0),
-            PlayerChapter("Act 1", 85_000.0),
-            PlayerChapter("End Credits", 2_400_000.0),
-        )
-        val fromCh = PlayerLogic.buildSkipPrompts(emptyList(), chapters, 2_520_000L, emptyMap())
-        assertEquals(listOf("Intro", "Outro"), fromCh.map { it.type })
     }
 
     @Test
@@ -107,21 +98,6 @@ class PlayerHudTest {
         assertTrue(fast.startsWith("Ends at "))
         assertFalse(normal == fast)
         assertEquals("", PlayerLogic.formatEndsAt(base, 600_000L, 600_000L, 1.0, is24Hour = true))
-    }
-
-    @Test
-    fun chapterBoundsAndChapterDerivedUpNext() {
-        val chapters = listOf(
-            PlayerChapter("Intro", 0.0),
-            PlayerChapter("Too Short", 1_000.0),
-            PlayerChapter("Recap", 5_000.0),
-            PlayerChapter("Main", 65_000.0),
-            PlayerChapter("Outro", 2_400_000.0),
-        )
-        val prompts = PlayerLogic.buildSkipPrompts(emptyList(), chapters, 2_500_000L, emptyMap())
-        assertEquals(listOf("Recap", "Outro"), prompts.map { it.type })
-        assertTrue(PlayerLogic.shouldShowUpNext(2_410_000L, 2_500_000L, emptyList(), emptyMap(), prompts))
-        assertFalse(PlayerLogic.shouldShowUpNext(30_000L, 50_000L, emptyList(), emptyMap(), prompts))
     }
 
     @Test

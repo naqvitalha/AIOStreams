@@ -32,36 +32,27 @@ object PlayerLogic {
         1.5 to "Huge",
     )
 
-    private val INTRO_CHAPTER = Regex("\\b(intro|opening|op)\\b", RegexOption.IGNORE_CASE)
-    private val OUTRO_CHAPTER = Regex("\\b(outro|credits|ending|ed)\\b", RegexOption.IGNORE_CASE)
-    private val RECAP_CHAPTER = Regex("\\brecap\\b", RegexOption.IGNORE_CASE)
-
     private val fmt24 = ThreadLocal.withInitial { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     private val fmt12 = ThreadLocal.withInitial { SimpleDateFormat("h:mm a", Locale.getDefault()) }
 
-    /** Builds unified skip prompts from server MediaSegments, falling back to chapters if none exist. */
+    /** Builds skip prompts strictly from server MediaSegments (matching official AIOStreams `segments.ts`). */
     fun buildSkipPrompts(
         segments: List<MediaSegmentDto>,
-        chapters: List<PlayerChapter>,
-        durationMs: Long,
         syncedPrefs: Map<String, String>,
     ): List<SkipPrompt> {
-        val rawSegments = if (segments.isNotEmpty()) {
-            segments.filter { it.endMs > it.startMs }
-        } else {
-            chaptersToSegments(chapters, durationMs)
-        }
-        return rawSegments.mapNotNull { seg ->
-            val action = segmentAction(seg.type, syncedPrefs)
-            if (action == "none") return@mapNotNull null
-            SkipPrompt(
-                type = seg.type,
-                label = skipLabel(seg.type),
-                startMs = seg.startMs,
-                endMs = seg.endMs,
-                autoSkip = action == "skip",
-            )
-        }
+        return segments
+            .filter { it.endMs > it.startMs }
+            .mapNotNull { seg ->
+                val action = segmentAction(seg.type, syncedPrefs)
+                if (action == "none") return@mapNotNull null
+                SkipPrompt(
+                    type = seg.type,
+                    label = skipLabel(seg.type),
+                    startMs = seg.startMs,
+                    endMs = seg.endMs,
+                    autoSkip = action == "skip",
+                )
+            }
     }
 
     fun activeSkipAt(prompts: List<SkipPrompt>, positionMs: Long): SkipPrompt? =
@@ -69,28 +60,6 @@ object PlayerLogic {
 
     fun toEngineSkips(prompts: List<SkipPrompt>): List<Skip> =
         prompts.map { Skip(it.startMs.toDouble(), it.endMs.toDouble(), it.autoSkip) }
-
-    fun chaptersToSegments(chapters: List<PlayerChapter>, durationMs: Long): List<MediaSegmentDto> {
-        if (chapters.isEmpty()) return emptyList()
-        val out = ArrayList<MediaSegmentDto>()
-        for (i in chapters.indices) {
-            val ch = chapters[i]
-            val title = ch.title?.trim().orEmpty()
-            if (title.isEmpty()) continue
-            val type = when {
-                INTRO_CHAPTER.containsMatchIn(title) -> "Intro"
-                RECAP_CHAPTER.containsMatchIn(title) -> "Recap"
-                OUTRO_CHAPTER.containsMatchIn(title) -> "Outro"
-                else -> null
-            } ?: continue
-            val start = ch.startMs.toLong().coerceAtLeast(0L)
-            val end = chapters.getOrNull(i + 1)?.startMs?.toLong() ?: durationMs
-            if (end > start + 2_000L && (end - start) <= 8 * 60_000L) {
-                out += MediaSegmentDto(id = "ch:$i", type = type, startTicks = start * 10_000L, endTicks = end * 10_000L)
-            }
-        }
-        return out
-    }
 
     /** Computes dynamic seek step: accelerates on rapid consecutive taps in the same direction. */
     fun acceleratedSeekStepMs(consecutiveTaps: Int, baseStepMs: Long = 10_000L): Long = when {
