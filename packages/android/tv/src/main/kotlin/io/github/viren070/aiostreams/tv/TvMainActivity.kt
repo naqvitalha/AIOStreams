@@ -283,7 +283,9 @@ class TvMainActivity : ComponentActivity() {
             onRequestClose = {
                 if (switchingEpisodeInPlayer) {
                     switchingEpisodeInPlayer = false
-                    (activeScreen as? TvShellView)?.cancelAutoPlay()
+                    val shell = activeScreen as? TvShellView
+                    shell?.cancelAutoPlay()
+                    shell?.onReturnedFromPlayback()
                     teardownPlayerOverlay()
                     binding.uiContainer.visibility = View.VISIBLE
                     val saved = playbackReturnFocus?.get()?.takeIf { it.isAttachedToWindow }
@@ -353,6 +355,7 @@ class TvMainActivity : ComponentActivity() {
         if (switchingEpisodeInPlayer) {
             return
         }
+        shell?.onReturnedFromPlayback()
         teardownPlayerOverlay()
         binding.uiContainer.visibility = View.VISIBLE
         val saved = playbackReturnFocus?.get()?.takeIf { it.isAttachedToWindow }

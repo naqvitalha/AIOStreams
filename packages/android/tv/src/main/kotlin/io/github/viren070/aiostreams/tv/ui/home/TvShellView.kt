@@ -274,7 +274,12 @@ class TvShellView(
     }
 
     fun onForeground() {
-        if (activeTab == NavTab.HOME && activeDetails == null && activePicker == null) {
+        if (activePicker != null) return
+        if (activeDetails != null) {
+            activeDetails?.refreshIfStale()
+            return
+        }
+        if (activeTab == NavTab.HOME) {
             homeScreen.refreshIfStale()
         }
     }
@@ -282,6 +287,10 @@ class TvShellView(
     fun onPlaybackStopped(itemId: String, positionMs: Long, durationMs: Long, finished: Boolean) {
         activeDetails?.applyPlaybackStopped(itemId, positionMs, durationMs, finished)
         homeScreen.applyPlaybackStopped(itemId, positionMs, durationMs, finished)
+    }
+
+    fun onReturnedFromPlayback() {
+        activeDetails?.refreshAfterPlayback()
     }
 
     fun focusAfterPlayback() {

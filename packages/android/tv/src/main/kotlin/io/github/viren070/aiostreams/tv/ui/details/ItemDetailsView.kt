@@ -2,6 +2,7 @@ package io.github.viren070.aiostreams.tv.ui.details
 
 import android.app.Dialog
 import android.content.Context
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -84,6 +85,8 @@ class ItemDetailsView(
     private var episodesJob: Job? = null
     private var episodePrefetchJob: Job? = null
     private var primaryPrefetchJob: Job? = null
+    private var refreshJob: Job? = null
+    private var lastRefreshUptimeMs = 0L
     private var prefetchedPrimaryId: String? = null
     private var watchedBusy = false
     private var favBusy = false
@@ -172,6 +175,86 @@ class ItemDetailsView(
                     BaseItemQueryResult(items = updated, totalRecordCount = updated.size),
                 )
             }
+        }
+    }
+
+    /** Re-fetches fresh details, Next Up, and current season episodes after returning from playback. */
+    fun refreshAfterPlayback() {
+        refreshJob?.cancel()
+        lastRefreshUptimeMs = SystemClock.elapsedRealtime()
+        refreshJob = screenScope.launch {
+            // Wait briefly so the async /Sessions/Playing/Stopped POST lands on the server first.
+            delay(450L)
+            refreshFromServer()
+        }
+    }
+
+    /** Silently refreshes Details if >= 5 min since last refresh (e.g. waking from sleep on Details). */
+    fun refreshIfStale() {
+        val now = SystemClock.elapsedRealtime()
+        if (lastRefreshUptimeMs == 0L || now - lastRefreshUptimeMs < DETAILS_REFRESH_TTL_MS) return
+        if (refreshJob?.isActive == true) return
+        lastRefreshUptimeMs = now
+        refreshJob = screenScope.launch {
+            refreshFromServer()
+        }
+    }
+
+    private suspend fun refreshFromServer() {
+        val full = suspendRunCatching { client.itemDetails(userId, pageItemId) }.getOrNull()
+        if (full != null) {
+            apiCache?.write(cacheScope, "item:$pageItemId", BaseItemDto.serializer(), full)
+            applyFullItem(full)
+        }
+        when (pageItem.type) {
+            "Series" -> refreshSeriesFromServer()
+            "BoxSet" -> loadCollectionItems()
+            else -> Unit
+        }
+    }
+
+    private suspend fun refreshSeriesFromServer() = coroutineScope {
+        val seasonIdAtStart = selectedSeasonId
+        val nextUpDeferred = async {
+            suspendRunCatching { client.nextUpForSeries(userId, pageItemId) }.getOrNull()
+        }
+        val seasonsDeferred = async {
+            suspendRunCatching { client.seasons(userId, pageItemId) }.getOrNull()
+        }
+        val episodesDeferred = seasonIdAtStart?.let { sid ->
+            async {
+                suspendRunCatching { client.episodes(userId, pageItemId, sid) }.getOrNull()
+            }
+        }
+
+        val nextUp = nextUpDeferred.await()
+        if (nextUp != null) {
+            apiCache?.write(cacheScope, "nextup:$pageItemId", BaseItemDto.serializer(), nextUp)
+            primaryPlayable = nextUp
+            renderPrimaryPlayButton()
+            triggerPrimaryPrefetch(nextUp)
+        }
+
+        val seasonsRes = seasonsDeferred.await()
+        val loadedSeasons = seasonsRes?.items.orEmpty()
+        if (seasonsRes != null && loadedSeasons.isNotEmpty()) {
+            apiCache?.write(cacheScope, "seasons:$pageItemId", BaseItemQueryResult.serializer(), seasonsRes)
+            seasons = loadedSeasons
+            binding.seasonsSection.visibility = View.VISIBLE
+            seasonsAdapter.submitList(loadedSeasons)
+        }
+
+        val freshEps = episodesDeferred?.await()
+        if (freshEps != null && seasonIdAtStart != null && seasonIdAtStart == selectedSeasonId) {
+            if (freshEps.items.isNotEmpty()) {
+                apiCache?.write(cacheScope, "eps:$pageItemId:$seasonIdAtStart", BaseItemQueryResult.serializer(), freshEps)
+            }
+            applyEpisodes(freshEps.items, scrollToTarget = false)
+        } else if (selectedSeasonId == null && seasons.isNotEmpty()) {
+            val chosen = seasons.firstOrNull { it.id == nextUp?.seasonId }
+                ?: DetailsLogic.openingSeason(seasons)
+                ?: seasons.first()
+            selectSeason(chosen)
         }
     }
 
@@ -370,6 +453,7 @@ class ItemDetailsView(
             }
 
             // Phase 2: Refresh full item + sections from network in background.
+            lastRefreshUptimeMs = SystemClock.elapsedRealtime()
             val full = suspendRunCatching { client.itemDetails(userId, pageItemId) }.getOrNull()
             if (full != null) {
                 apiCache?.write(cacheScope, "item:$pageItemId", BaseItemDto.serializer(), full)
@@ -826,5 +910,9 @@ class ItemDetailsView(
             binding.castSection.visibility = View.VISIBLE
             castAdapter.submitList(people)
         }
+    }
+
+    private companion object {
+        const val DETAILS_REFRESH_TTL_MS = 5 * 60_000L
     }
 }
