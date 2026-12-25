@@ -34,3 +34,45 @@ internal class LinkMeter {
         const val SAMPLE_NS = 500_000_000L
     }
 }
+
+/** Live 1-second sliding-window download speedometer in bytes/sec (drops to 0 when idle). */
+internal class DownloadSpeedometer(
+    private val clockNs: () -> Long = SystemClock::elapsedRealtimeNanos,
+) {
+    private val bucketIds = LongArray(BUCKETS) { Long.MIN_VALUE }
+    private val bucketBytes = LongArray(BUCKETS)
+
+    @Synchronized
+    fun add(count: Int) {
+        if (count <= 0) return
+        val bucket = clockNs() / BUCKET_NS
+        val slot = Math.floorMod(bucket, BUCKETS)
+        if (bucketIds[slot] != bucket) {
+            bucketIds[slot] = bucket
+            bucketBytes[slot] = 0L
+        }
+        bucketBytes[slot] += count.toLong()
+    }
+
+    @Synchronized
+    fun bytesPerSecond(): Long {
+        val nowBucket = clockNs() / BUCKET_NS
+        var total = 0L
+        for (i in 0 until BUCKETS) {
+            val age = nowBucket - bucketIds[i]
+            if (age in 0 until BUCKETS) total += bucketBytes[i]
+        }
+        return total
+    }
+
+    @Synchronized
+    fun reset() {
+        bucketIds.fill(Long.MIN_VALUE)
+        bucketBytes.fill(0L)
+    }
+
+    private companion object {
+        const val BUCKETS = 10
+        const val BUCKET_NS = 100_000_000L
+    }
+}

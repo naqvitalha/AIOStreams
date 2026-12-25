@@ -329,11 +329,9 @@ object PlayerLogic {
             rows += "Cache" to parts.joinToString(" · ")
         }
 
-        val speed = dbl("linkSpeed")
-        if (speed != null && speed > 0.0) {
-            val ratio = dbl("linkRatio")
-            val ratioText = if (ratio != null && ratio > 0.0) String.format(Locale.US, " (%.1f×)", ratio) else ""
-            rows += "Link speed" to "${formatBytes(speed)}/s$ratioText"
+        dbl("downloadSpeed")?.let { speedBytesPerSec ->
+            val mbps = if (speedBytesPerSec > 0.0) speedBytesPerSec * 8.0 / 1_000_000.0 else 0.0
+            rows += "Download" to String.format(Locale.US, "%.1f Mbps", mbps)
         }
 
         val shown = lng("renderedFrames")

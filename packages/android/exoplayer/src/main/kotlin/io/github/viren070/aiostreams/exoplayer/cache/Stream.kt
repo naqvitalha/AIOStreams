@@ -35,6 +35,7 @@ internal class Stream(
     private val memory: Memory,
     private var budget: Long,
     private val aheadCap: Long,
+    private val onBytes: (Int) -> Unit = {},
 ) {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
@@ -514,6 +515,7 @@ internal class Stream(
 
     private fun write(position: Long, source: ByteArray, count: Int) {
         if (closed) return
+        onBytes(count)
         if (blocks.write(position, source, count, ::makeRoom)) runHint = -1
         changed.signalAll()
     }

@@ -56,6 +56,7 @@ internal class StreamCache(
     private val context = context.applicationContext
     private val player = PlayerBuffer()
     private val memory = Memory(this.context)
+    private val speedometer = DownloadSpeedometer()
 
     @Volatile
     private var stream: Stream? = null
@@ -77,7 +78,10 @@ internal class StreamCache(
 
     fun play(url: String?) {
         stream?.close()
-        stream = url?.let(Uri::parse)?.takeIf(::cacheable)?.let { Stream(it, link, player, memory, budget(), aheadCap()) }
+        speedometer.reset()
+        stream = url?.let(Uri::parse)?.takeIf(::cacheable)?.let {
+            Stream(it, link, player, memory, budget(), aheadCap(), speedometer::add)
+        }
     }
 
     fun setDurationUs(us: Long) {
@@ -115,7 +119,10 @@ internal class StreamCache(
 
     fun held(): HeldBytes? = stream?.held()
 
-    fun stats(): Map<String, Number> = stream?.stats().orEmpty()
+    fun stats(): Map<String, Number> = buildMap {
+        stream?.stats()?.let(::putAll)
+        put("downloadSpeed", speedometer.bytesPerSecond())
+    }
 
     fun release() {
         play(null)
@@ -181,7 +188,10 @@ internal class StreamCache(
             if (length == 0) return 0
             direct?.let { source ->
                 val n = source.read(buffer, offset, length)
-                if (n > 0) bytesTransferred(n)
+                if (n > 0) {
+                    speedometer.add(n)
+                    bytesTransferred(n)
+                }
                 return n
             }
             val current = cached ?: throw IOException("not open")

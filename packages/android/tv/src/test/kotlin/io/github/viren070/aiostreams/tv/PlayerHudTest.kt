@@ -117,6 +117,7 @@ class PlayerHudTest {
             put("renderedFrames", kotlinx.serialization.json.JsonPrimitive(1200))
             put("droppedFrames", kotlinx.serialization.json.JsonPrimitive(0))
             put("bufferedMs", kotlinx.serialization.json.JsonPrimitive(15_400))
+            put("downloadSpeed", kotlinx.serialization.json.JsonPrimitive(12_500_000))
         }
         val map = PlayerLogic.formatPlaybackStats(raw).toMap()
         assertEquals("ExoPlayer", map["Engine"])
@@ -126,5 +127,11 @@ class PlayerHudTest {
         assertEquals("E-AC-3 Atmos passthrough", map["Output"])
         assertEquals("1200 shown · 0 dropped", map["Frames"])
         assertEquals("15.4 s", map["Buffered"])
+        assertEquals("100.0 Mbps", map["Download"])
+
+        val idle = kotlinx.serialization.json.buildJsonObject {
+            put("downloadSpeed", kotlinx.serialization.json.JsonPrimitive(0))
+        }
+        assertEquals("0.0 Mbps", PlayerLogic.formatPlaybackStats(idle).toMap()["Download"])
     }
 }
