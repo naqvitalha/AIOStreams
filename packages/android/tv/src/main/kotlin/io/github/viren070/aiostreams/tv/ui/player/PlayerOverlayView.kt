@@ -846,7 +846,7 @@ class PlayerOverlayView(
             items += PlayerLogic.formatTrackLabel(t) to { controller.selectSubtitle(t.id) }
         }
         for (ext in external) {
-            items += "[Addon] ${ext.title}" to { controller.addExternalSubtitle(ext) }
+            items += ext.title to { controller.addExternalSubtitle(ext) }
         }
         if (hiddenCount > 0) {
             items += "Show all languages ($totalTracks)" to { openSubtitlesDialog(showAll = true) }

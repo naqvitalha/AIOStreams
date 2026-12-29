@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -46,14 +47,19 @@ import io.github.viren070.aiostreams.tv.data.PlaybackReporter
 import io.github.viren070.aiostreams.tv.data.PlayerLogic
 import io.github.viren070.aiostreams.tv.data.SkipPrompt
 import io.github.viren070.aiostreams.tv.data.StreamSelection
+import io.github.viren070.aiostreams.tv.data.SubtitleAutoSync
 import io.github.viren070.aiostreams.tv.data.TvSettingsStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.io.File
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -160,6 +166,18 @@ class NativePlayerController(
     private var resolveJob: Job? = null
     private var extrasJob: Job? = null
     private var stallJob: Job? = null
+    private var subtitleSyncJob: Job? = null
+    private var watchedRefTrackId: String? = null
+    private val heardRefLines = ArrayList<SubtitleAutoSync.Span>()
+    private val syncPendingSpans = ArrayList<SubtitleAutoSync.Span>()
+    private var syncRunning = false
+    private var activeSyncSession: SubtitleAutoSync.Session? = null
+    private var activeSyncTargetUrl: String? = null
+    private var activeSyncTargetTitle: String? = null
+    private var activeSyncTargetLang: String? = null
+    private var activeSyncRawText: String? = null
+    private val manualSubtitleDelayKeys = HashSet<String>()
+    private val retimedUrls = HashSet<String>()
 
     private val failedSourceIds = HashSet<String>()
     private val autoSkippedStarts = HashSet<Long>()
@@ -303,19 +321,36 @@ class NativePlayerController(
 
     fun selectSubtitle(trackId: String?) {
         if (!isActive) return
-        engine?.change(Change(subtitle = Pick(trackId)))
+        val track = trackId?.let { id -> _uiState.value.tracks.find { it.type == "subtitle" && it.id == id } }
+        val resetDelay = _uiState.value.subtitleDelayMs != 0.0
+        if (resetDelay) {
+            _uiState.value = _uiState.value.copy(subtitleDelayMs = 0.0)
+        }
+        engine?.change(Change(subtitle = Pick(trackId), subtitleDelayMs = if (resetDelay) 0.0 else null))
+        if (track != null && track.external && !track.url.isNullOrBlank() && track.url !in retimedUrls) {
+            startSubtitleAutoSync(track.url!!, track.title, track.language)
+        } else {
+            stopSubtitleAutoSync(clearHistory = false)
+        }
         reporter?.progress("SubtitleTrackChange")
     }
 
     fun addExternalSubtitle(option: ExternalSubtitleOption) {
         if (!isActive) return
+        if (_uiState.value.subtitleDelayMs != 0.0) {
+            engine?.change(Change(subtitleDelayMs = 0.0))
+            _uiState.value = _uiState.value.copy(subtitleDelayMs = 0.0)
+        }
         engine?.addSubtitle(option.url, option.title, option.language, select = true)
+        startSubtitleAutoSync(option.url, option.title, option.language)
         reporter?.progress("SubtitleTrackChange")
     }
 
     fun setSubtitleDelayMs(delayMs: Double) {
         if (!isActive) return
-        val clamped = delayMs.coerceIn(-10_000.0, 10_000.0)
+        val limit = SubtitleAutoSync.SUBTITLE_DELAY_LIMIT_MS.toDouble()
+        val clamped = delayMs.coerceIn(-limit, limit)
+        (activeSyncTargetUrl ?: _uiState.value.activeSubtitleId)?.let { manualSubtitleDelayKeys += it }
         engine?.change(Change(subtitleDelayMs = clamped))
         _uiState.value = _uiState.value.copy(subtitleDelayMs = clamped)
     }
@@ -381,6 +416,9 @@ class NativePlayerController(
         extrasJob = null
         stallJob?.cancel()
         stallJob = null
+        stopSubtitleAutoSync(clearHistory = true)
+        manualSubtitleDelayKeys.clear()
+        retimedUrls.clear()
         prefetchedNextId = null
         autoSkippedStarts.clear()
         lastPositionEmitSec = -1L
@@ -427,6 +465,9 @@ class NativePlayerController(
         extrasJob?.cancel()
         stopReporterOnly()
         stallJob?.cancel()
+        stopSubtitleAutoSync(clearHistory = true)
+        manualSubtitleDelayKeys.clear()
+        retimedUrls.clear()
         engineState = PlayerState()
         finishedEof = false
         prefetchedNextId = null
@@ -897,7 +938,12 @@ class NativePlayerController(
             }
         }
 
-        override fun onSubtitleLines(track: String, lines: List<SubtitleLine>) = Unit
+        override fun onSubtitleLines(track: String, lines: List<SubtitleLine>) = runOnMain {
+            if (loadGen.get() != gen || !isActive || track != watchedRefTrackId || lines.isEmpty()) return@runOnMain
+            val spans = lines.map { SubtitleAutoSync.Span(it.startMs, it.endMs) }
+            heardRefLines.addAll(spans)
+            feedSubtitleSync(spans, gen)
+        }
 
         override fun onUnplayable(error: String) = runOnMain {
             if (loadGen.get() != gen || !isActive) return@runOnMain
@@ -1000,6 +1046,125 @@ class NativePlayerController(
             error = errorMessage,
             failoverMessage = null,
         )
+    }
+
+    private fun stopSubtitleAutoSync(clearHistory: Boolean) {
+        subtitleSyncJob?.cancel()
+        subtitleSyncJob = null
+        activeSyncSession = null
+        activeSyncTargetUrl = null
+        activeSyncTargetTitle = null
+        activeSyncTargetLang = null
+        activeSyncRawText = null
+        syncPendingSpans.clear()
+        syncRunning = false
+        if (clearHistory) {
+            watchedRefTrackId = null
+            heardRefLines.clear()
+            engine?.watchSubtitleLines(null)
+        }
+    }
+
+    private fun startSubtitleAutoSync(url: String, title: String?, language: String?, initialBody: String? = null) {
+        stopSubtitleAutoSync(clearHistory = false)
+        val req = currentRequest ?: return
+        val gen = loadGen.get()
+        val ref = SubtitleAutoSync.referenceTrack(_uiState.value.tracks, language) ?: return
+        if (watchedRefTrackId != ref.id) {
+            watchedRefTrackId = ref.id
+            heardRefLines.clear()
+            engine?.watchSubtitleLines(ref.id)
+        }
+        activeSyncTargetUrl = url
+        activeSyncTargetTitle = title
+        activeSyncTargetLang = language
+        subtitleSyncJob = scope.launch {
+            val body = initialBody ?: withContext(Dispatchers.IO) {
+                runCatching {
+                    if (url.startsWith("file://")) {
+                        Uri.parse(url).path?.let { File(it).readText() }
+                    } else {
+                        app.httpClient.newCall(Request.Builder().url(url).build()).execute().use { res ->
+                            if (res.isSuccessful) res.body.string() else null
+                        }
+                    }
+                }.getOrNull()
+            } ?: return@launch
+            if (loadGen.get() != gen || activeSyncTargetUrl != url) return@launch
+            val spans = withContext(Dispatchers.Default) { SubtitleAutoSync.parseSubtitleSpans(body) }
+            if (loadGen.get() != gen || activeSyncTargetUrl != url || spans.isEmpty()) return@launch
+            activeSyncRawText = body
+            activeSyncSession = SubtitleAutoSync.Session(spans) { _uiState.value.positionMs.toDouble() }
+            if (heardRefLines.isNotEmpty()) {
+                feedSubtitleSync(heardRefLines.toList(), gen)
+            }
+        }
+    }
+
+    private fun feedSubtitleSync(spans: List<SubtitleAutoSync.Span>, gen: Long) {
+        if (spans.isEmpty()) return
+        val session = activeSyncSession ?: return
+        if (session.done) return
+        syncPendingSpans.addAll(spans)
+        if (syncRunning) return
+        syncRunning = true
+        scope.launch {
+            try {
+                while (syncPendingSpans.isNotEmpty()) {
+                    val curSession = activeSyncSession ?: break
+                    if (curSession.done || loadGen.get() != gen) break
+                    val batch = syncPendingSpans.toList()
+                    syncPendingSpans.clear()
+                    val result = withContext(Dispatchers.Default) { curSession.add(batch) }
+                    if (loadGen.get() != gen || curSession !== activeSyncSession) break
+                    val targetUrl = activeSyncTargetUrl ?: break
+                    when (result) {
+                        is SubtitleAutoSync.SyncResult.Delay -> {
+                            if (targetUrl !in manualSubtitleDelayKeys) {
+                                val limit = SubtitleAutoSync.SUBTITLE_DELAY_LIMIT_MS.toDouble()
+                                val ms = result.delayMs.toDouble().coerceIn(-limit, limit)
+                                AppLog.i(TAG, "auto-synced subtitle delay=${ms.toLong()}ms")
+                                engine?.change(Change(subtitleDelayMs = ms))
+                                _uiState.value = _uiState.value.copy(subtitleDelayMs = ms)
+                            }
+                        }
+                        is SubtitleAutoSync.SyncResult.Ratio -> {
+                            val raw = activeSyncRawText ?: break
+                            val retimed = withContext(Dispatchers.Default) {
+                                SubtitleAutoSync.retimeSubtitle(raw, result.ratio)
+                            }
+                            if (loadGen.get() != gen || activeSyncTargetUrl != targetUrl) break
+                            val ext = SubtitleAutoSync.subtitleExtension(retimed)
+                            val file = withContext(Dispatchers.IO) {
+                                val dir = File(appContext.cacheDir, "retimed-subs").apply { mkdirs() }
+                                File(dir, "sub-$gen-${System.currentTimeMillis()}.$ext").apply { writeText(retimed) }
+                            }
+                            if (loadGen.get() != gen || activeSyncTargetUrl != targetUrl) break
+                            val fileUrl = Uri.fromFile(file).toString()
+                            retimedUrls += fileUrl
+                            val existingId = _uiState.value.tracks.find { it.external && it.url == targetUrl }?.id?.toIntOrNull()
+                            val subTitle = activeSyncTargetTitle
+                            val subLang = activeSyncTargetLang
+                            AppLog.i(TAG, "retimed subtitle ratio=${result.ratio} -> $fileUrl")
+                            engine?.addSubtitle(fileUrl, subTitle, subLang, replace = existingId, select = true)
+                            if (targetUrl !in manualSubtitleDelayKeys && _uiState.value.subtitleDelayMs != 0.0) {
+                                engine?.change(Change(subtitleDelayMs = 0.0))
+                                _uiState.value = _uiState.value.copy(subtitleDelayMs = 0.0)
+                            }
+                            // Run one more sync pass on the retimed file to align any remaining constant offset.
+                            startSubtitleAutoSync(fileUrl, subTitle, subLang, initialBody = retimed)
+                            break
+                        }
+                        SubtitleAutoSync.SyncResult.Unmatched -> {
+                            AppLog.i(TAG, "auto-sync: external subtitle did not match embedded reference")
+                        }
+                        null -> Unit
+                    }
+                }
+            } finally {
+                syncRunning = false
+            }
+        }
     }
 
     private fun preferredEngine(): String =

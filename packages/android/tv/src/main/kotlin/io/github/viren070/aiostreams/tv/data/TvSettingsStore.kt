@@ -263,7 +263,7 @@ class TvSettingsStore internal constructor(
             return preferred.any { pref ->
                 val p = pref.trim().lowercase()
                 if (p.isEmpty()) return@any true
-                val aliases = LANG_ALIASES[p] ?: listOf(p)
+                val aliases = LANG_ALIASES[p] ?: LANG_ALIASES.values.firstOrNull { p in it } ?: listOf(p)
                 aliases.any { a ->
                     if (lang.isNotEmpty()) {
                         lang == a || lang.startsWith("$a-") || lang.startsWith("${a}_")
