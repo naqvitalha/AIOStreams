@@ -97,5 +97,24 @@ class SubtitleAutoSyncTest {
         )
         assertEquals("5", SubtitleAutoSync.referenceTrack(tracks, "en")?.id)
         assertEquals("2", SubtitleAutoSync.referenceTrack(tracks.filterNot { it.id == "5" }, "es")?.id)
+
+        // With an index, same-language PGS track beats other-language text track.
+        val indexed = mapOf(
+            "2" to syntheticDialogue(40),
+            "3" to syntheticDialogue(40),
+        )
+        assertEquals("3", SubtitleAutoSync.referenceTrack(tracks.filterNot { it.id == "5" }, "en", indexed)?.id)
+    }
+
+    @Test
+    fun parsesNativeSubtitleTimelineIndexJson() {
+        val json = """{"tracks":[{"lines":[[1000,2500],[4000,6000]]},{"lines":[]}]}"""
+        val parsed = SubtitleAutoSync.parseIndexLines(json)
+        assertNotNull(parsed)
+        assertEquals(2, parsed!!.size)
+        assertEquals(2, parsed[0].size)
+        assertEquals(1000.0, parsed[0][0].startMs, 0.1)
+        assertEquals(6000.0, parsed[0][1].endMs, 0.1)
+        assertTrue(parsed[1].isEmpty())
     }
 }

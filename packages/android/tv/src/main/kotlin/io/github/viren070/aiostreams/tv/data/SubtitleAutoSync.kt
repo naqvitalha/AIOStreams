@@ -1,6 +1,11 @@
 package io.github.viren070.aiostreams.tv.data
 
 import io.github.viren070.aiostreams.playback.PlayerTrack
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -60,11 +65,39 @@ object SubtitleAutoSync {
         data object Unmatched : SyncResult
     }
 
-    /** Picks the best embedded full subtitle track to align an external subtitle against. */
-    fun referenceTrack(tracks: List<PlayerTrack>, lang: String?): PlayerTrack? {
-        val full = tracks.filter(::isFullTrack)
-        return full.minByOrNull { rank(it, lang) }
+    private const val MIN_INDEX_LINES = 30
+
+    /** Parses the JSON returned by native `SubtitleTimeline.read()` into per-track cue spans. */
+    fun parseIndexLines(json: String): List<List<Span>>? {
+        val tracks = (Json.parseToJsonElement(json) as? JsonObject)?.get("tracks") as? JsonArray ?: return null
+        return tracks.map { track ->
+            ((track as? JsonObject)?.get("lines") as? JsonArray).orEmpty().mapNotNull { line ->
+                val pair = (line as? JsonArray)?.map { (it as? JsonPrimitive)?.doubleOrNull } ?: return@mapNotNull null
+                val start = pair.getOrNull(0)
+                val end = pair.getOrNull(1)
+                if (start != null && end != null && end > start) Span(start, end) else null
+            }
+        }
     }
+
+    /** Picks the best embedded full subtitle track to align an external subtitle against. */
+    fun referenceTrack(
+        tracks: List<PlayerTrack>,
+        lang: String?,
+        indexed: Map<String, List<Span>>? = null,
+    ): PlayerTrack? {
+        val full = tracks.filter(::isFullTrack)
+        if (!indexed.isNullOrEmpty()) {
+            val withIndex = full.filter { (indexed[it.id]?.size ?: 0) >= MIN_INDEX_LINES }
+            if (withIndex.isNotEmpty()) {
+                return withIndex.minByOrNull { rank(it, lang, byIndex = true) }
+            }
+        }
+        return full.minByOrNull { rank(it, lang, byIndex = false) }
+    }
+
+    fun isPictureCodec(codec: String?): Boolean =
+        codec.orEmpty().lowercase(Locale.US) in PICTURE_CODECS
 
     private fun isFullTrack(track: PlayerTrack): Boolean {
         if (track.type != "subtitle" || track.external) return false
@@ -83,14 +116,17 @@ object SubtitleAutoSync {
         return "normal"
     }
 
-    private fun rank(track: PlayerTrack, lang: String?): Int {
+    private fun rank(track: PlayerTrack, lang: String?, byIndex: Boolean): Int {
         val codec = track.codec.orEmpty().lowercase(Locale.US)
         val picture = codec in PICTURE_CODECS
         val sameLang = !lang.isNullOrBlank() && !track.language.isNullOrBlank() &&
             TvSettingsStore.matchesPreferredLanguage(track.language, track.title, listOf(lang))
-        return (if (picture) 4 else 0) +
-            (if (sameLang) 0 else 2) +
-            (if (subtitleKind(track) == "normal") 0 else 1)
+        val primary = if (byIndex) {
+            (if (sameLang) 0 else 4) + (if (picture) 2 else 0)
+        } else {
+            (if (picture) 4 else 0) + (if (sameLang) 0 else 2)
+        }
+        return primary + (if (subtitleKind(track) == "normal") 0 else 1)
     }
 
     /** Parses cue timing spans from SRT, WebVTT, ASS, or SSA subtitle text. */

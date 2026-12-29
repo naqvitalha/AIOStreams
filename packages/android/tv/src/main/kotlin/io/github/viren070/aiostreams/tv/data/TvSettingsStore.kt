@@ -115,6 +115,25 @@ class TvSettingsStore internal constructor(
         get() = prefs.getBoolean(KEY_FILTER_TRACKS, true)
         set(value) = prefs.edit().putBoolean(KEY_FILTER_TRACKS, value).apply()
 
+    /** Per-show subtitle memory: Off by default for new shows, stays On until turned off. */
+    fun showSubtitlesEnabled(showKey: String): Boolean =
+        showKey.isNotBlank() && prefs.getBoolean("$KEY_SHOW_SUB_PREFIX$showKey", false)
+
+    fun showSubtitleLanguage(showKey: String): String? =
+        if (showKey.isBlank()) null else prefs.getString("$KEY_SHOW_SUB_LANG_PREFIX$showKey", null)?.takeIf { it.isNotBlank() }
+
+    fun setShowSubtitles(showKey: String, enabled: Boolean, language: String? = null) {
+        if (showKey.isBlank()) return
+        prefs.edit().apply {
+            putBoolean("$KEY_SHOW_SUB_PREFIX$showKey", enabled)
+            if (enabled && !language.isNullOrBlank()) {
+                putString("$KEY_SHOW_SUB_LANG_PREFIX$showKey", language)
+            } else if (!enabled) {
+                remove("$KEY_SHOW_SUB_LANG_PREFIX$showKey")
+            }
+        }.apply()
+    }
+
     /** `off`, `on`, or `from_ep2`. */
     var autoSkipIntroMode: String
         get() {
@@ -181,6 +200,8 @@ class TvSettingsStore internal constructor(
         private const val KEY_SUBTITLE_LANG = "subtitle_language"
         private const val KEY_SUBTITLE_MODE = "subtitle_mode"
         private const val KEY_FILTER_TRACKS = "filter_tracks_preferred"
+        private const val KEY_SHOW_SUB_PREFIX = "show_sub_on_"
+        private const val KEY_SHOW_SUB_LANG_PREFIX = "show_sub_lang_"
         private const val KEY_AUTO_SKIP_INTRO = "auto_skip_intro"
         private const val KEY_AUTO_SKIP_INTRO_MODE = "auto_skip_intro_mode"
 
