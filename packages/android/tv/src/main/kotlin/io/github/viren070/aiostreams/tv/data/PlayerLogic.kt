@@ -138,7 +138,7 @@ object PlayerLogic {
                 s.language?.takeIf { it.isNotBlank() }?.uppercase(Locale.US),
                 if (s.isForced) "Forced" else null,
                 if (s.isHearingImpaired) "SDH" else null,
-            ).distinct().joinToString(" · ").ifBlank { "Subtitle" }
+            ).distinct().joinToString(" · ").ifBlank { "External Subtitle" }
             Triple(absUrl, label, s.language)
         }
 
@@ -151,6 +151,7 @@ object PlayerLogic {
         track.codec?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)?.let { parts += it }
         if (track.forced) parts += "Forced"
         if (track.hearingImpaired) parts += "SDH"
+        if (track.external) parts += "External"
         return parts.joinToString(" · ").ifBlank { "Track ${track.id}" }
     }
 

@@ -51,11 +51,7 @@ internal class BufferControl(private val cache: StreamCache) : LoadControl {
         allocator.totalBytesAllocated < targetBytes() && parameters.bufferedDurationUs < targetUs()
 
     /** With the cache reading ahead, the player's own buffer only feeds the decoders. */
-    private fun targetBytes(): Int {
-        if (!cache.caching) return heapBytes
-        val cap = if (cache.limitMb in 1..24) LOW_RAM_CACHED_BYTES else CACHED_BYTES
-        return min(heapBytes, cap)
-    }
+    private fun targetBytes() = if (cache.caching) min(heapBytes, CACHED_BYTES) else heapBytes
 
     private fun targetUs() = if (cache.caching) CACHED_US else MAX_BUFFER_US
 
@@ -86,7 +82,6 @@ internal class BufferControl(private val cache: StreamCache) : LoadControl {
         const val MAX_HEAP_BYTES = 64L shl 20
         const val MAX_BUFFER_US = 50_000_000L
         const val CACHED_BYTES = 32 shl 20
-        const val LOW_RAM_CACHED_BYTES = 16 shl 20
         const val CACHED_US = 20_000_000L
         const val MIN_START_US = 500_000L
         const val START_US = 1_000_000L

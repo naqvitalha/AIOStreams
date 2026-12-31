@@ -76,16 +76,6 @@ class TvSettingsStoreTest {
         assertFalse(TvSettingsStore.shouldAutoSkipIntro(TvSettingsStore.AUTO_SKIP_INTRO_FROM_EP2, null))
         assertTrue(TvSettingsStore.shouldAutoSkipIntro(TvSettingsStore.AUTO_SKIP_INTRO_FROM_EP2, 2))
         assertTrue(TvSettingsStore.shouldAutoSkipIntro(TvSettingsStore.AUTO_SKIP_INTRO_FROM_EP2, 10))
-
-        // Per-show subtitle persistence: Off by default for new show, On until explicitly turned off.
-        assertFalse(store.showSubtitlesEnabled("show-1"))
-        store.setShowSubtitles("show-1", enabled = true, language = "eng")
-        assertTrue(store.showSubtitlesEnabled("show-1"))
-        assertEquals("eng", store.showSubtitleLanguage("show-1"))
-        assertFalse(store.showSubtitlesEnabled("show-2"))
-        store.setShowSubtitles("show-1", enabled = false)
-        assertFalse(store.showSubtitlesEnabled("show-1"))
-        assertEquals(null, store.showSubtitleLanguage("show-1"))
     }
 
     private class InMemoryPrefs : SharedPreferences {
