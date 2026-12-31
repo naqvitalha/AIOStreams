@@ -526,6 +526,8 @@ class NativePlayerController(
         showVideo(true)
         playerWindow.setImmersive(true)
         playerWindow.keepAwake(true)
+        // Free Home/Details poster bitmaps from RAM before 4K decoder & subtitle buffers allocate.
+        app.clearImageMemoryCache()
 
         // Fast path: on AIOStreams (!streamsItself), /Videos/{id}/stream?MediaSourceId=... already
         // resolves and redirects directly without waiting for a second blocking PlaybackInfo round-trip.
@@ -1182,6 +1184,7 @@ class NativePlayerController(
                     val targetUrl = activeSyncTargetUrl ?: break
                     when (result) {
                         is SubtitleAutoSync.SyncResult.Delay -> {
+                            activeSyncRawText = null
                             if (targetUrl !in manualSubtitleDelayKeys) {
                                 val limit = SubtitleAutoSync.SUBTITLE_DELAY_LIMIT_MS.toDouble()
                                 val ms = result.delayMs.toDouble().coerceIn(-limit, limit)
@@ -1218,6 +1221,7 @@ class NativePlayerController(
                             break
                         }
                         SubtitleAutoSync.SyncResult.Unmatched -> {
+                            activeSyncRawText = null
                             AppLog.i(TAG, "auto-sync: external subtitle did not match embedded reference")
                         }
                         null -> Unit

@@ -239,7 +239,7 @@ internal class Subtitles(
 
     private companion object {
         const val SMALL_FONTS_BYTES = 8L shl 20
-        const val SMALL_ASS_CACHE_MB = 32
+        const val SMALL_ASS_CACHE_MB = 16
         const val SHORT_ASS_CACHE_MB = 8
         const val FRAMES_STOPPED_NS = 100_000_000L
     }
